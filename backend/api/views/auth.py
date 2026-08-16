@@ -16,6 +16,7 @@ from api.serializers.users import (
     ProducerProfileSerializer,
     ChangePasswordSerializer,
     UpgradeRequestSerializer,
+    UpgradeRoleSerializer,
     PublicProfileSerializer,
 )
 
@@ -206,7 +207,64 @@ class UserViewSet(ModelViewSet):
         serializer = PublicProfileSerializer(user)
         return Response(serializer.data)
 
-    # ── Upgrade NORMAL → PRODUCER (request, pending admin approval) ──────────
+    # ── Upgrade automático de role (NORMAL → PRODUCER ou SELLER) ─────────────
+
+    @action(detail=False, methods=['post'], url_path='upgrade-role')
+    def upgrade_role(self, request):
+        """
+        POST /api/users/upgrade-role/
+        Muda o role do utilizador autenticado de NORMAL para PRODUCER ou SELLER.
+        A mudança é imediata — sem aprovação do admin.
+
+        Para PRODUCER: { "role": "PRODUCER", "contact": "...", "farm_address": "..." }
+        Para SELLER:   { "role": "SELLER", "seller_type": "...", "store_name": "...",
+                         "contact": "...", "store_address": "...", "nuit": "..." }
+        """
+        user = request.user
+
+        if user.role != 'NORMAL':
+            return Response(
+                {"detail": f"Apenas utilizadores NORMAL podem fazer upgrade. O seu role actual é {user.role}."},
+                status=400
+            )
+
+        serializer = UpgradeRoleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        new_role = data['role']
+
+        from django.db import transaction as db_transaction
+        with db_transaction.atomic():
+            user.role = new_role
+            user.save()
+
+            if new_role == 'PRODUCER':
+                ProducerProfile.objects.update_or_create(
+                    user=user,
+                    defaults={
+                        'contact': data['contact'],
+                        'farm_address': data['farm_address'],
+                    }
+                )
+            elif new_role == 'SELLER':
+                SellerProfile.objects.update_or_create(
+                    user=user,
+                    defaults={
+                        'seller_type': data['seller_type'],
+                        'store_name': data['store_name'],
+                        'nuit': data.get('nuit', ''),
+                        'contact': data['contact'],
+                        'store_address': data['store_address'],
+                    }
+                )
+
+        return Response({
+            "detail": f"Role actualizado para {new_role} com sucesso.",
+            "role": new_role,
+            "can_sell": user.can_sell,
+        }, status=200)
+
+    # ── Upgrade NORMAL → PRODUCER (legado — mantido para compatibilidade) ────
 
     @action(detail=False, methods=['post'], url_path='upgrade-to-producer')
     def upgrade_to_producer(self, request):

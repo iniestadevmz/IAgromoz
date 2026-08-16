@@ -219,3 +219,38 @@ class UpgradeRequestSerializer(serializers.ModelSerializer):
         model = UpgradeRequest
         fields = ['id', 'contact', 'farm_address', 'status', 'created_at', 'reviewed_at']
         read_only_fields = ['id', 'status', 'created_at', 'reviewed_at']
+
+
+class UpgradeRoleSerializer(serializers.Serializer):
+    """Serializer para upgrade automático de role (NORMAL → PRODUCER ou SELLER)."""
+    role = serializers.ChoiceField(choices=['PRODUCER', 'SELLER'])
+
+    # Campos para PRODUCER
+    contact = serializers.CharField(required=False, allow_blank=False)
+    farm_address = serializers.CharField(required=False, allow_blank=False)
+
+    # Campos para SELLER
+    seller_type = serializers.ChoiceField(
+        choices=SellerProfile.SELLER_TYPE_CHOICES, required=False
+    )
+    store_name = serializers.CharField(required=False, allow_blank=False)
+    nuit = serializers.CharField(required=False, allow_blank=True, default='')
+    store_address = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, data):
+        role = data.get('role')
+        if role == 'PRODUCER':
+            if not data.get('contact'):
+                raise serializers.ValidationError({'contact': 'Obrigatório para Produtor.'})
+            if not data.get('farm_address'):
+                raise serializers.ValidationError({'farm_address': 'Obrigatório para Produtor.'})
+        elif role == 'SELLER':
+            if not data.get('seller_type'):
+                raise serializers.ValidationError({'seller_type': 'Obrigatório para Vendedor.'})
+            if not data.get('store_name'):
+                raise serializers.ValidationError({'store_name': 'Obrigatório para Vendedor.'})
+            if not data.get('contact'):
+                raise serializers.ValidationError({'contact': 'Obrigatório para Vendedor.'})
+            if not data.get('store_address'):
+                raise serializers.ValidationError({'store_address': 'Obrigatório para Vendedor.'})
+        return data

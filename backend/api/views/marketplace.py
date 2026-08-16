@@ -331,6 +331,24 @@ class TransactionViewSet(
 
     def get_queryset(self):
         user = self.request.user
+        role_filter = self.request.query_params.get('role')
+
+        if role_filter == 'seller':
+            # Apenas pedidos recebidos — onde o utilizador é vendedor
+            return (
+                Transaction.objects
+                .filter(seller=user)
+                .select_related('product', 'buyer', 'seller', 'unit')
+            )
+        elif role_filter == 'buyer':
+            # Apenas pedidos feitos — onde o utilizador é comprador
+            return (
+                Transaction.objects
+                .filter(buyer=user)
+                .select_related('product', 'buyer', 'seller', 'unit')
+            )
+
+        # Sem filtro — retorna ambos (comportamento padrão)
         return (
             Transaction.objects
             .filter(Q(buyer=user) | Q(seller=user))
