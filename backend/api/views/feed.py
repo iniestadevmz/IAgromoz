@@ -7,7 +7,7 @@ from api.models.feed import Post, PostPhoto, PostProduct, Comment
 from api.models.marketplace import Product
 from api.serializers.feed import PostSerializer, PostPhotoSerializer, CommentSerializer, build_comment_tree
 from api.serializers.marketplace import ProductSerializer
-from api.permissions import IsOwnerOrAdminDelete, IsFeedPublic, IsNotSeller
+from api.permissions import IsOwnerOrAdminDelete, IsFeedPublic
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -17,7 +17,7 @@ EDIT_LIMIT = timedelta(minutes=10)
 
 class PostViewSet(viewsets.ModelViewSet):
     serializer_class = PostSerializer
-    permission_classes = [IsNotSeller, IsFeedPublic]
+    permission_classes = [IsPublic]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):

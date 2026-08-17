@@ -1,4 +1,4 @@
-from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -12,7 +12,7 @@ from django.db.models import Q
 from django.contrib.auth import get_user_model
 from api.models.marketplace import Product, ProductPhoto, ProductUnit, Rating, Transaction
 from api.serializers.marketplace import ProductSerializer, ProductPhotoSerializer, ProductUnitSerializer, TransactionSerializer
-from api.permissions import IsAdminOrCanSell, IsAdminOrOwner, IsAdminOrBuyerOrSeller
+from api.permissions import IsAdminOrCanSell, IsAdminOrOwner, IsAdminOrBuyerOrSeller,IsPublic
 from api.services.marketplace_chat_service import get_or_create_chat_for_reservation, maybe_close_chat
 
 User = get_user_model()
@@ -21,7 +21,7 @@ User = get_user_model()
 class ProductViewSet(viewsets.ModelViewSet):
     queryset = Product.objects.all().order_by('-created_at')
     serializer_class = ProductSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsPublic]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
@@ -379,8 +379,9 @@ class TransactionViewSet(
         is_buyer = transaction.buyer == request.user
 
         # Vendedor pode cancelar em qualquer estado não finalizado
+        FINAL_STATUSES = {'COMPLETED', 'CANCELLED'}
         if is_seller:
-            can_cancel = transaction.status != 'CANCELLED'
+            can_cancel = transaction.status not in FINAL_STATUSES
 
         # Comprador só pode cancelar enquanto estiver RESERVED
         elif is_buyer:
@@ -427,6 +428,13 @@ class TransactionViewSet(
         transaction = self.get_object()
         if transaction.seller != request.user:
             return Response({"detail": "Only the seller can conclude a transaction."}, status=403)
+        
+        if transaction.status != 'AWAITING_PAYMENT':
+            return Response(
+                {"detail": "Only transactions awaiting payment can be completed."},
+                status=400
+            )
+
         transaction.status = 'COMPLETED'
         transaction.save()
         maybe_close_chat(transaction)
