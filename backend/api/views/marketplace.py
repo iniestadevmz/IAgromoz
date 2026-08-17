@@ -175,8 +175,7 @@ class ProductViewSet(viewsets.ModelViewSet):
                 status='RESERVED',
             )
 
-            # Criar ou reutilizar chat de negociação para esta reserva
-            get_or_create_chat_for_reservation(txn)
+            
 
         return Response({"detail": "Reservation created.", "id": txn.id}, status=201)
 
@@ -360,26 +359,68 @@ class TransactionViewSet(
         transaction = self.get_object()
         if transaction.seller != request.user:
             return Response({"detail": "Not authorized."}, status=403)
-        transaction.status = 'AWAITING_PAYMENT'
-        transaction.save()
-        return Response({"detail": "Transaction confirmed."})
+        
+        if transaction.status != "RESERVED":
+            return Response ({"detail":"Only RESERVED transactions can be reserved."}, status=400)
+        
+        with db_transaction.atomic():
+            transaction.status = 'AWAITING_PAYMENT'
+            transaction.save(update_fields=['status'])
+            # Criar ou reutilizar chat de negociação para esta reserva
+            get_or_create_chat_for_reservation(transaction)
+
+        return Response({"detail": "Transaction confirmed."}, status=200)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         transaction = self.get_object()
-        if transaction.seller != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
-        if transaction.total_base_quantity:
-            with db_transaction.atomic():
-                transaction.product.stock_quantity += transaction.total_base_quantity
-                transaction.product.save(update_fields=['stock_quantity'])
-                transaction.status = 'CANCELLED'
-                transaction.save()
+
+        is_seller = transaction.seller == request.user
+        is_buyer = transaction.buyer == request.user
+
+        # Vendedor pode cancelar em qualquer estado não finalizado
+        if is_seller:
+            can_cancel = transaction.status != 'CANCELLED'
+
+        # Comprador só pode cancelar enquanto estiver RESERVED
+        elif is_buyer:
+            can_cancel = transaction.status == 'RESERVED'
+
         else:
+            return Response(
+                {"detail": "Not authorized."},
+                status=403
+            )
+
+        if not can_cancel:
+            return Response(
+                {
+                    "detail": (
+                        "Buyer can only cancel transactions in RESERVED status."
+                        if is_buyer
+                        else "Transaction cannot be cancelled in its current state."
+                    )
+                },
+                status=400
+            )
+
+        with db_transaction.atomic():
+            # Devolver stock se a transação tiver reservado quantidade
+            if transaction.total_base_quantity:
+                transaction.product.stock_quantity += transaction.total_base_quantity
+                transaction.product.save(
+                    update_fields=['stock_quantity']
+                )
+
             transaction.status = 'CANCELLED'
-            transaction.save()
+            transaction.save(update_fields=['status'])
+
         maybe_close_chat(transaction)
-        return Response({"detail": "Transaction cancelled."})
+
+        return Response(
+            {"detail": "Transaction cancelled."},
+            status=200
+        )
 
     @action(detail=True, methods=['post'])
     def conclude(self, request, pk=None):
