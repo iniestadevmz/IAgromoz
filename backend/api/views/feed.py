@@ -7,7 +7,7 @@ from api.models.feed import Post, PostPhoto, PostProduct, Comment
 from api.models.marketplace import Product
 from api.serializers.feed import PostSerializer, PostPhotoSerializer, CommentSerializer, build_comment_tree
 from api.serializers.marketplace import ProductSerializer
-from api.permissions import IsOwnerOrAdminDelete, IsFeedPublic
+from api.permissions import IsOwnerOrAdminDelete, IsPublic
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
