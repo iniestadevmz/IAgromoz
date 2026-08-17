@@ -227,8 +227,21 @@ class IsAdminOrOwner(BasePermission):
         self.message = "You do not have permission to modify this object."
         return False
 
-
+class IsNotSeller(BasePermission):
+   
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return True  
+        if getattr(request.user, 'role', '') == 'SELLER':
+            self.message = "Sellers only have access to the marketplace."
+            return False
+        return True
     
+    
+    
+
+        
+
 
 
 class IsAdminOrBuyerOrSeller(BasePermission):
