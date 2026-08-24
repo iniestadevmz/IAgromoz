@@ -268,52 +268,221 @@ class ProductUnitViewSet(viewsets.ModelViewSet):
 
 
 class RatingViewSet(viewsets.ViewSet):
+    """
+    Gestão de avaliações do Marketplace.
+
+    Regras:
+    - O utilizador precisa estar autenticado.
+    - Só pode avaliar um produto depois de concluir uma compra desse produto.
+    - Só pode avaliar um vendedor depois de concluir uma compra com esse vendedor.
+    - Não pode avaliar o próprio produto.
+    - Não pode avaliar a si próprio.
+    - Cada utilizador só pode avaliar uma vez o mesmo produto/vendedor.
+    """
+
     permission_classes = [IsAuthenticated]
+
+    def _has_completed_purchase(self, user, product=None, seller=None):
+        """
+        Verifica se o utilizador possui pelo menos uma transação
+        COMPLETED relacionada ao produto ou vendedor.
+        """
+
+        filters = {
+            "buyer": user,
+            "status": "COMPLETED",
+        }
+
+        if product is not None:
+            filters["product"] = product
+
+        if seller is not None:
+            filters["seller"] = seller
+
+        return Transaction.objects.filter(**filters).exists()
 
     @action(detail=True, methods=['post'])
     def rate_product(self, request, pk=None):
+        """
+        POST /marketplace/ratings/{product_id}/rate_product/
+
+        Body:
+        {
+            "score": 5,
+            "comment": "Excelente produto!"
+        }
+        """
+
+        # Validar Product ID
         if pk is None or not str(pk).isdigit():
             return Response(
-                {"detail":"Invalid Product_id"},
-                status=400
+                {"detail": "Invalid Product_id."},
+                status=status.HTTP_400_BAD_REQUEST
             )
-        product = Product.objects.filter(pk=pk).first()
+
+        # Procurar produto
+        product = Product.objects.filter(pk=int(pk)).first()
+
         if not product:
-            return Response({"detail": "Product not found."}, status=404)
-        return self._create_rating(request, user=request.user, product=product)
+            return Response(
+                {"detail": "Product not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Não pode avaliar o próprio produto
+        if product.seller == request.user:
+            return Response(
+                {"detail": "You cannot rate your own product."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Verificar se realmente comprou o produto
+        has_purchased = self._has_completed_purchase(
+            user=request.user,
+            product=product
+        )
+
+        if not has_purchased:
+            return Response(
+                {
+                    "detail":
+                    "You can only rate a product after completing a purchase."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Criar avaliação
+        return self._create_rating(
+            request=request,
+            user=request.user,
+            product=product
+        )
 
     @action(detail=True, methods=['post'])
     def rate_seller(self, request, pk=None):
+        """
+        POST /marketplace/ratings/{seller_id}/rate_seller/
+
+        Body:
+        {
+            "score": 5,
+            "comment": "Vendedor muito bom!"
+        }
+        """
+
+        # Validar Seller ID
         if pk is None or not str(pk).isdigit():
             return Response(
-                {"detail":"Invalid Seller_Id"},
-                status=400
+                {"detail": "Invalid Seller_Id."},
+                status=status.HTTP_400_BAD_REQUEST
             )
-        
+
+        # Procurar vendedor
         seller = User.objects.filter(pk=int(pk)).first()
+
         if not seller:
-            return Response({"detail": "Seller not found."}, status=404)
+            return Response(
+                {"detail": "Seller not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Verificar se é vendedor
         if not seller.can_sell:
-            return Response({"detail": "User is not a seller."}, status=400)
-        return self._create_rating(request, user=request.user, seller=seller)
+            return Response(
+                {"detail": "User is not a seller."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Não pode avaliar a si próprio
+        if seller == request.user:
+            return Response(
+                {"detail": "You cannot rate yourself."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Verificar se já comprou alguma coisa desse vendedor
+        has_purchased = self._has_completed_purchase(
+            user=request.user,
+            seller=seller
+        )
+
+        if not has_purchased:
+            return Response(
+                {
+                    "detail":
+                    "You can only rate a seller after completing a purchase."
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Criar avaliação
+        return self._create_rating(
+            request=request,
+            user=request.user,
+            seller=seller
+        )
 
     def _create_rating(self, request, user, product=None, seller=None):
+        """
+        Valida e cria a avaliação.
+        """
+
+        # Validar score
         try:
             score = float(request.data.get('score'))
         except (TypeError, ValueError):
-            return Response({"detail": "Invalid score."}, status=400)
-        if score < 1 or score > 5:
-            return Response({"detail": "Score must be between 1 and 5."}, status=400)
-        if product and product.seller == user:
-            return Response({"detail": "You cannot rate your own product."}, status=400)
-        if seller and seller == user:
-            return Response({"detail": "You cannot rate yourself."}, status=400)
-        if Rating.objects.filter(user=user, product=product, seller=seller).exists():
-            return Response({"detail": "You have already rated this item."}, status=400)
-        Rating.objects.create(user=user, product=product, seller=seller,
-                              score=score, comment=request.data.get('comment', ''))
-        return Response({"detail": "Rating submitted successfully."}, status=201)
+            return Response(
+                {"detail": "Invalid score."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
+        # Score deve estar entre 1 e 5
+        if score < 1 or score > 5:
+            return Response(
+                {
+                    "detail":
+                    "Score must be between 1 and 5."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Evitar avaliação duplicada
+        existing_rating = Rating.objects.filter(
+            user=user,
+            product=product,
+            seller=seller
+        ).exists()
+
+        if existing_rating:
+            return Response(
+                {
+                    "detail":
+                    "You have already rated this item."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Comentário
+        comment = request.data.get('comment', '')
+
+        # Criar Rating
+        rating = Rating.objects.create(
+            user=user,
+            product=product,
+            seller=seller,
+            score=score,
+            comment=comment
+        )
+
+        return Response(
+            {
+                "detail": "Rating submitted successfully.",
+                "id": rating.id,
+                "score": rating.score,
+                "comment": rating.comment,
+            },
+            status=status.HTTP_201_CREATED
+        )
 
 class TransactionViewSet(
     mixins.ListModelMixin,
