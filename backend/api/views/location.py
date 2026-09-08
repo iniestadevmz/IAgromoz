@@ -22,7 +22,7 @@ class DistrictViewSet(ModelViewSet):
     serializer_class = DistrictSerializer
 
     def get_queryset(self):
-        province_id = self.request.query_params.get('id')
+        province_id = self.request.query_params.get('province')
         if province_id:
             return District.objects.filter(province=province_id)
         return District.objects.all()
