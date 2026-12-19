@@ -114,7 +114,7 @@ class PublicProfileSerializer(serializers.Serializer):
     def get_user(self, obj):
         return {
             "id": obj.id,
-            "full_name": obj.get_full_name(),
+            "full_name": obj.get_public_name(),
             "first_name": obj.first_name,
             "last_name": obj.last_name,
             # "profile_photo": self.get_profile_photo(obj),

@@ -212,3 +212,28 @@ class SafeDefaultsTests(P0Base):
         for url in ['/api/marketplace/products/', '/api/provinces/', '/api/feed/posts/']:
             r = self.client.get(url)
             self.assertEqual(r.status_code, 200, url)
+
+
+class NoEmailLeakTests(P0Base):
+    def test_nameless_buyer_shows_placeholder_not_email(self):
+        from api.serializers.marketplace import TransactionSerializer
+        from api.models.notifications import Notification
+        nameless = User.objects.create_user(email='semnome@t.test', password='x', role='NORMAL')
+        product = Product.objects.create(
+            name='Feijao', price=Decimal('5'), seller=self.victim,
+            category=Product.CATEGORY_CHOICES[0][0], subcategory='x',
+            stock_quantity=Decimal('10'), base_unit=Product.BASE_UNIT_CHOICES[0][0],
+        )
+        txn = Transaction.objects.create(
+            buyer=nameless, seller=self.victim, product=product,
+            amount=Decimal('5'), quantity=1, total_base_quantity=1,
+        )
+        data = TransactionSerializer(txn).data
+        self.assertEqual(data['buyer_name'], 'Utilizador')
+        for n in Notification.objects.filter(recipient=self.victim):
+            self.assertNotIn('semnome@t.test', n.message)
+
+        self.login(self.victim)
+        r = self.client.get('/api/seller-dashboard/')
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn('semnome@t.test', r.content.decode())

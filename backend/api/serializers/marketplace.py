@@ -63,7 +63,7 @@ class ProductUnitSerializer(serializers.ModelSerializer):
 
 
 class ProductSerializer(serializers.ModelSerializer):
-    seller = serializers.CharField(source='seller.get_full_name', read_only=True)
+    seller = serializers.CharField(source='seller.get_public_name', read_only=True)
     seller_id=serializers.IntegerField(source='seller.id', read_only=True)
     average_rating = serializers.SerializerMethodField()
     total_ratings = serializers.SerializerMethodField()
@@ -132,8 +132,8 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class TransactionSerializer(serializers.ModelSerializer):
-    buyer_name = serializers.CharField(source='buyer.get_full_name', read_only=True)
-    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    buyer_name = serializers.CharField(source='buyer.get_public_name', read_only=True)
+    seller_name = serializers.CharField(source='seller.get_public_name', read_only=True)
     product_name = serializers.CharField(source='product.name', read_only=True)
     unit_name = serializers.CharField(source='unit.name', read_only=True, default=None)
     # IDs para o frontend ligar ao produto e abrir o chat sem pedidos extra.

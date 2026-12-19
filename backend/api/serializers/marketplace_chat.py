@@ -3,7 +3,7 @@ from api.models.marketplace_chat import MarketplaceChat, MarketplaceMessage, Mar
 
 
 class MarketplaceMessageSerializer(serializers.ModelSerializer):
-    sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
+    sender_name = serializers.CharField(source='sender.get_public_name', read_only=True)
 
     class Meta:
         model = MarketplaceMessage
@@ -22,8 +22,8 @@ class MarketplaceChatReservationSerializer(serializers.ModelSerializer):
 
 
 class MarketplaceChatSerializer(serializers.ModelSerializer):
-    buyer_name = serializers.CharField(source='buyer.get_full_name', read_only=True)
-    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    buyer_name = serializers.CharField(source='buyer.get_public_name', read_only=True)
+    seller_name = serializers.CharField(source='seller.get_public_name', read_only=True)
     last_message = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
 

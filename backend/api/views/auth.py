@@ -60,7 +60,7 @@ class UserViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, GenericVie
             "id": target.id,
             "first_name": target.first_name,
             "last_name": target.last_name,
-            "full_name": target.get_full_name(),
+            "full_name": target.get_public_name(),
             "profile_photo": photo,
             "role": target.role,
         })

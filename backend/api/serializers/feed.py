@@ -68,7 +68,7 @@ def build_comment_tree(comments):
 
 class CommentSerializer(serializers.ModelSerializer):
     replies = serializers.SerializerMethodField()
-    full_name = serializers.CharField(source='author.get_full_name', read_only=True)
+    full_name = serializers.CharField(source='author.get_public_name', read_only=True)
 
     class Meta:
         model = Comment
@@ -85,7 +85,7 @@ class CommentSerializer(serializers.ModelSerializer):
 
 class PostSerializer(serializers.ModelSerializer):
     comments = serializers.SerializerMethodField(read_only=True)
-    full_name = serializers.CharField(source='author.get_full_name', read_only=True)
+    full_name = serializers.CharField(source='author.get_public_name', read_only=True)
     total_likes = serializers.SerializerMethodField()
     liked = serializers.SerializerMethodField()
     photos = PostPhotoSerializer(many=True, read_only=True)

@@ -4,7 +4,7 @@ from api.models.techniques import Technique
 
 class TechniqueSerializer(serializers.ModelSerializer):
     total_votes = serializers.SerializerMethodField()
-    created_by = serializers.CharField(source='created_by.get_full_name', read_only=True)
+    created_by = serializers.CharField(source='created_by.get_public_name', read_only=True)
 
     class Meta:
         model = Technique

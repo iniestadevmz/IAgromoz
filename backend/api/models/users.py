@@ -99,6 +99,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         full_name = f"{self.first_name} {self.last_name}".strip()
         return full_name if full_name else self.email
 
+    def get_public_name(self):
+        """Nome para mostrar a outras pessoas: nunca devolve o email."""
+        full_name = f"{self.first_name} {self.last_name}".strip()
+        return full_name or "Utilizador"
+
     def save(self, *args, **kwargs):
         self.can_sell = self.role in ('PRODUCER', 'SELLER')
         super().save(*args, **kwargs)

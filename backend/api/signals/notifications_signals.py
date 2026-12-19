@@ -24,7 +24,7 @@ def notify_seller_on_purchase(sender, instance, created, **kwargs):
     if created and instance.status == 'RESERVED':
         try:
             from api.models.notifications import Notification
-            buyer_name = instance.buyer.get_full_name() or instance.buyer.email
+            buyer_name = instance.buyer.get_public_name()
             Notification.objects.create(
                 recipient=instance.seller,
                 message=f"{buyer_name} wants to buy '{instance.product.name}'."
@@ -39,7 +39,7 @@ def notify_buyer_on_confirmation(sender, instance, created, **kwargs):
     if not created and instance.status == 'AWAITING_PAYMENT':
         try:
             from api.models.notifications import Notification
-            seller_name = instance.seller.get_full_name() or instance.seller.email
+            seller_name = instance.seller.get_public_name()
             Notification.objects.create(
                 recipient=instance.buyer,
                 message=(
@@ -57,7 +57,7 @@ def notify_seller_on_payment(sender, instance, created, **kwargs):
     if not created and instance.status == 'PAID':
         try:
             from api.models.notifications import Notification
-            buyer_name = instance.buyer.get_full_name() or instance.buyer.email
+            buyer_name = instance.buyer.get_public_name()
             Notification.objects.create(
                 recipient=instance.seller,
                 message=(
@@ -78,7 +78,7 @@ def handle_upgrade_request(sender, instance, created, **kwargs):
         User = get_user_model()
 
         if created and instance.status == 'PENDING':
-            user_name = instance.user.get_full_name() or instance.user.email
+            user_name = instance.user.get_public_name()
             admins = User.objects.filter(role='ADMIN')
             Notification.objects.bulk_create([
                 Notification(
