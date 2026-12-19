@@ -104,7 +104,8 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
 
 class PhotoDiagnosisView(APIView):
     """
-    GET  /api/chat/diagnose/  -> limite do mês {used, limit, remaining, resets_at}
+    GET  /api/chat/diagnose/  -> limites {remaining, period:{limit,used,resets_at},
+         day:{limit,used,resets_at}, available_at, unlimited, period_hours}
     POST /api/chat/diagnose/  -> multipart: image (obrigatória), note (opcional,
          até 500), session_id (opcional; sem ele cria uma conversa nova).
          Grava a foto e a resposta no Chat IA, para o agricultor poder
@@ -136,11 +137,8 @@ class PhotoDiagnosisView(APIView):
 
         q = diagnosis.quota(request.user)
         if q['remaining'] == 0:
-            return Response(
-                {"error": f"Já usou os {q['limit']} diagnósticos por foto deste mês.",
-                 "quota": q},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+            return Response({"error": diagnosis.limit_message(q), "quota": q},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         session_id = request.data.get('session_id')
         if session_id:
@@ -151,7 +149,22 @@ class PhotoDiagnosisView(APIView):
         else:
             session = None
 
-        data, stored = diagnosis.prepare_image(image)
+        try:
+            data, stored, image_hash = diagnosis.prepare_image(image)
+        except diagnosis.BadPhoto as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        # A mesma foto outra vez (ex.: enviou duas vezes): mostra a resposta
+        # que já tinha, sem nova chamada ao Gemini e sem contar para o limite.
+        repeated = diagnosis.find_repeated(request.user, image_hash)
+        if repeated:
+            return Response({
+                "messages": ChatMessageSerializer(list(repeated), many=True,
+                                                  context={'request': request}).data,
+                "repeated": True,
+                "quota": q,
+            }, status=status.HTTP_200_OK)
+
         text, ok = generate_diagnosis_google(diagnosis.build_prompt(note), data, 'image/jpeg')
         if not ok:
             # Falha do Gemini: nada é gravado e não conta para o limite.
@@ -168,7 +181,7 @@ class PhotoDiagnosisView(APIView):
             session.save(update_fields=['title'])
         msg_user = ChatMessage.objects.create(
             session=session, message=note or "Diagnóstico por foto",
-            is_bot=False, user=request.user, image=stored,
+            is_bot=False, user=request.user, image=stored, image_hash=image_hash,
         )
         msg_bot = ChatMessage.objects.create(
             session=session, message=text, is_bot=True, user=request.user,

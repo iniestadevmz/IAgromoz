@@ -269,7 +269,14 @@ MAX_PENDING_RESERVATIONS_PER_BUYER = 10
 # Diagnóstico por foto (Chat IA): limite mensal por perfil; None = sem limite.
 # Quando houver planos no backend, o limite passa a vir do plano
 # (direito photo_diagnoses_per_month) — ver api/ia/diagnosis.py.
-PHOTO_DIAGNOSIS_LIMITS = {'NORMAL': 3, 'PRODUCER': 15, 'SELLER': 5, 'ADMIN': None}
+PHOTO_DIAGNOSIS_LIMITS = {
+    'NORMAL':   {'per_period': 3, 'per_day': 6},
+    'PRODUCER': {'per_period': 5, 'per_day': 15},
+    'SELLER':   {'per_period': 4, 'per_day': 10},
+    'ADMIN':    None,   # sem limite
+}
+# O período começa no primeiro diagnóstico e dura estas horas (cabem 3 por dia).
+PHOTO_DIAGNOSIS_PERIOD_HOURS = 10
 
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)

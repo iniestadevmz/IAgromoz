@@ -21,6 +21,8 @@ class ChatMessage(models.Model):
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     # Foto enviada para diagnóstico (só nas mensagens do utilizador).
     image = models.ImageField(upload_to='iagromoz/diagnoses/', null=True, blank=True)
+    # sha256 da foto reduzida: a mesma foto enviada outra vez não volta ao Gemini
+    image_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
 
     def __str__(self):
         author = "Bot" if self.is_bot else (self.user or self.session.user)
