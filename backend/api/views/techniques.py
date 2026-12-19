@@ -3,6 +3,8 @@ from rest_framework.viewsets import ModelViewSet
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
+from django.db.models import F
 from api.models.techniques import Technique
 from api.models.votes import TechniqueVote
 from api.serializers.techniques import TechniqueSerializer
@@ -16,17 +18,39 @@ class TechniqueViewSet(ModelViewSet):
     def get_permissions(self):
         return [IsNotSeller(), IsTechniquesAuthenticated()]
 
+    def get_queryset(self):
+        from django.db.models import Q
+        qs = Technique.objects.select_related('created_by').order_by('-created_at')
+        user = self.request.user
+        # Descartadas só aparecem ao autor e ao admin.
+        if not self._is_admin(user):
+            qs = qs.exclude(Q(status='DISCARDED') & ~Q(created_by=user))
+        wanted = self.request.query_params.get('status')
+        if wanted in ('PENDING', 'VALIDATED', 'DISCARDED'):
+            qs = qs.filter(status=wanted)
+        return qs
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         context['request'] = self.request
         return context
 
+    @staticmethod
+    def _is_admin(user):
+        return getattr(user, 'role', '') == 'ADMIN' or user.is_staff
+
+    def update(self, request, *args, **kwargs):
+        # Só o autor edita a sua técnica (nem o admin edita o texto de outro).
+        # Verificado antes da validação, para quem não é dono receber 403.
+        if self.get_object().created_by_id != request.user.id:
+            raise PermissionDenied("Só o autor pode editar esta técnica.")
+        return super().update(request, *args, **kwargs)
+
     def perform_destroy(self, instance):
+        # Antes devolvia um Response que o DRF ignorava: respondia 204 sem apagar.
         user = self.request.user
-        if user != instance.created_by and not user.is_staff:
-            return Response(
-                {"detail":"You have no permission to delete this technique."},
-                status=status.HTTP_403_FORBIDDEN)
+        if instance.created_by_id != user.id and not self._is_admin(user):
+            raise PermissionDenied("Não tem permissão para apagar esta técnica.")
         instance.delete()
 
 
@@ -37,24 +61,22 @@ class TechniqueVoteView(APIView):
         vote = request.data.get('vote')
 
         if vote not in ['APPROVE', 'REJECT']:
-            return Response({"error": "Invalid vote. Use 'APPROVE' or 'REJECT'."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Voto inválido. Use 'APPROVE' ou 'REJECT'."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             technique = Technique.objects.get(id=technique_id)
         except Technique.DoesNotExist:
-            return Response({"error": "Technique not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"error": "Técnica não encontrada."}, status=status.HTTP_404_NOT_FOUND)
 
         if TechniqueVote.objects.filter(user=request.user, technique=technique).exists():
-            return Response({"error": "You have already voted on this technique."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Já votou nesta técnica."}, status=status.HTTP_400_BAD_REQUEST)
 
         TechniqueVote.objects.create(user=request.user, technique=technique, vote=vote)
 
-        if vote == 'APPROVE':
-            technique.approval_votes += 1
-        else:
-            technique.rejection_votes += 1
-
-        technique.save()
+        # Incremento atómico: com "+= 1" e save() votos simultâneos perdiam-se.
+        field = 'approval_votes' if vote == 'APPROVE' else 'rejection_votes'
+        Technique.objects.filter(pk=technique.pk).update(**{field: F(field) + 1})
+        technique.refresh_from_db()
         technique.evaluate()
 
         return Response({"technique_status": technique.status}, status=status.HTTP_200_OK)

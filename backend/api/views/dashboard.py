@@ -266,7 +266,7 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         return Response(UserSerializer(user).data)
 
     @action(detail=True, methods=['post'], url_path='deactivate')
@@ -274,9 +274,9 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot deactivate another admin."}, status=400)
+            return Response({"detail": "Não pode desativar outro administrador."}, status=400)
         user.is_active = False
         user.save()
         return Response({"detail": f"User '{user.email}' deactivated."})
@@ -286,7 +286,7 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         user.is_active = True
         user.save()
         return Response({"detail": f"User '{user.email}' activated."})
@@ -296,11 +296,11 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot delete another admin."}, status=400)
+            return Response({"detail": "Não pode apagar outro administrador."}, status=400)
         user.delete()
-        return Response({"detail": "User deleted."}, status=204)
+        return Response({"detail": "Utilizador apagado."}, status=204)
 
     @action(detail=False, methods=['get'], url_path='upgrade-requests')
     def upgrade_requests(self, request):
@@ -333,9 +333,9 @@ class AdminProductManagementViewSet(viewsets.ViewSet):
         try:
             product = Product.objects.get(pk=pk)
         except Product.DoesNotExist:
-            return Response({"detail": "Product not found."}, status=404)
+            return Response({"detail": "Produto não encontrado."}, status=404)
         product.delete()
-        return Response({"detail": "Product deleted."}, status=204)
+        return Response({"detail": "Produto apagado."}, status=204)
 
 
 class AdminPostManagementViewSet(viewsets.ViewSet):
@@ -357,9 +357,9 @@ class AdminPostManagementViewSet(viewsets.ViewSet):
         try:
             post = Post.objects.get(pk=pk)
         except Post.DoesNotExist:
-            return Response({"detail": "Post not found."}, status=404)
+            return Response({"detail": "Publicação não encontrada."}, status=404)
         post.delete()
-        return Response({"detail": "Post deleted."}, status=204)
+        return Response({"detail": "Publicação apagada."}, status=204)
 
 
 class AdminTechniqueManagementViewSet(viewsets.ViewSet):
@@ -383,29 +383,29 @@ class AdminTechniqueManagementViewSet(viewsets.ViewSet):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.delete()
-        return Response({"detail": "Technique deleted."}, status=204)
+        return Response({"detail": "Técnica apagada."}, status=204)
 
     @action(detail=True, methods=['post'], url_path='validate')
     def validate_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'VALIDATED'
         technique.save()
-        return Response({"detail": "Technique validated."})
+        return Response({"detail": "Técnica validada."})
 
     @action(detail=True, methods=['post'], url_path='discard')
     def discard_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'DISCARDED'
         technique.save()
-        return Response({"detail": "Technique discarded."})
+        return Response({"detail": "Técnica descartada."})
 
 
 class AdminTransactionManagementViewSet(viewsets.ViewSet):
@@ -427,5 +427,5 @@ class AdminTransactionManagementViewSet(viewsets.ViewSet):
         try:
             tx = Transaction.objects.get(pk=pk)
         except Transaction.DoesNotExist:
-            return Response({"detail": "Transaction not found."}, status=404)
+            return Response({"detail": "Transação não encontrada."}, status=404)
         return Response(TransactionSerializer(tx).data)
