@@ -3,12 +3,13 @@ from rest_framework.response import Response
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Avg, Sum, Q
+from django.db.models import Count, Avg, Sum, Q, Exists, OuterRef
 from django.db.models.functions import  TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 from datetime import timedelta, date
 
 from api.permissions import IsAdmin
+from api.pagination import paginated
 from api.models.marketplace import Product, Transaction, Rating
 from api.models.payment import Payment
 from api.models.feed import Post, Comment
@@ -260,7 +261,7 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
             qs = qs.filter(role=role.upper())
         if is_active is not None:
             qs = qs.filter(is_active=is_active.lower() == 'true')
-        return Response(UserSerializer(qs, many=True).data)
+        return paginated(request, self, qs, UserSerializer)
 
     def retrieve(self, request, pk=None):
         try:
@@ -322,12 +323,18 @@ class AdminProductManagementViewSet(viewsets.ViewSet):
     def list(self, request):
         category = request.query_params.get('category')
         seller_id = request.query_params.get('seller')
-        qs = Product.objects.select_related('seller', 'district').order_by('-created_at')
+        qs = (Product.objects.select_related('seller', 'district__province')
+              .prefetch_related('photos', 'units')
+              .annotate(avg_rating=Avg('ratings__score'),
+                        ratings_count=Count('ratings', distinct=True),
+                        user_has_rated=Exists(Rating.objects.filter(
+                            product_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
         if seller_id:
             qs = qs.filter(seller_id=seller_id)
-        return Response(ProductSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, ProductSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
@@ -348,10 +355,18 @@ class AdminPostManagementViewSet(viewsets.ViewSet):
 
     def list(self, request):
         category = request.query_params.get('category')
-        qs = Post.objects.select_related('author').order_by('-created_at')
+        qs = (Post.objects.select_related('author', 'district__province')
+              .prefetch_related('photos', 'post_products__product__district__province')
+              .annotate(comments_count=Count('comments', distinct=True),
+                        likes_count=Count('likes', distinct=True),
+                        user_liked=Exists(Post.likes.through.objects.filter(
+                            post_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
-        return Response(PostSerializer(qs, many=True, context={'request': request}).data)
+        # Sem comentários embutidos, como na lista do feed.
+        return paginated(request, self, qs, PostSerializer,
+                         context={'request': request, 'include_comments': False})
 
     def destroy(self, request, pk=None):
         try:
@@ -377,7 +392,7 @@ class AdminTechniqueManagementViewSet(viewsets.ViewSet):
         qs = Technique.objects.select_related('created_by').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TechniqueSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, TechniqueSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
@@ -421,7 +436,7 @@ class AdminTransactionManagementViewSet(viewsets.ViewSet):
         qs = Transaction.objects.select_related('buyer', 'seller', 'product').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TransactionSerializer(qs, many=True).data)
+        return paginated(request, self, qs, TransactionSerializer)
 
     def retrieve(self, request, pk=None):
         try:
