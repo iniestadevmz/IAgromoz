@@ -68,7 +68,7 @@ class SellerDashboardView(APIView):
                     "amount": t.amount,
                     "created_at": t.created_at,
                     "product_name": t.product.name,
-                    "buyer_name": t.buyer.get_full_name() or t.buyer.email,
+                    "buyer_name": t.buyer.get_public_name(),
                 }
                 for t in transactions.select_related('buyer', 'product').order_by('-created_at')[:10]
             ],
