@@ -29,7 +29,7 @@ GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
 
 
 AUDIT_ENABLED = os.getenv("AUDIT_ENABLED", "true").lower() == "true"
-if len(sys.argv) > 1 and sys.argv[1] in ["migrate", "makemigrations"]:
+if len(sys.argv) > 1 and sys.argv[1] in ["migrate", "makemigrations", "test"]:
     AUDIT_ENABLED = False
 
 # ---------------------------------------------------------------------------
@@ -55,7 +55,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = config('DJANGO_SECRET_KEY')
-DEBUG = config('DEBUG', default=True, cast=bool)
+# Omissão False: se a variável faltar no servidor, não expomos páginas de erro.
+DEBUG = config('DEBUG', default=False, cast=bool)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
@@ -91,6 +92,10 @@ AUTH_USER_MODEL = 'api.User'
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ),
+    # Qualquer view nova nasce protegida; o que é público declara AllowAny.
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
     ),
     # Paginação global — todos os endpoints de lista usam cursor pagination
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -250,6 +255,16 @@ CORS_ALLOW_HEADERS = list(default_headers) + ['authorization']
 # "MOCK"  → MockPaymentGateway (sem chamadas externas) — usar em dev/testes
 # "LIVE"  → gateway real baseado no provider do Payment
 PAYMENT_MODE = os.getenv('PAYMENT_MODE', 'MOCK')
+
+# As rotas /api/payments/* só existem com PAYMENTS_ENABLED=True.
+# Sem um provider real, o modo MOCK deixava o comprador marcar a compra
+# como PAGA sem pagar, por isso ficam desligadas por omissão.
+PAYMENTS_ENABLED = config('PAYMENTS_ENABLED', default=False, cast=bool)
+
+# Reservas do mercado: prazo para o vendedor confirmar e limites por comprador.
+RESERVATION_TTL_HOURS = config('RESERVATION_TTL_HOURS', default=48, cast=int)
+MAX_PENDING_RESERVATIONS_PER_PRODUCT = 3
+MAX_PENDING_RESERVATIONS_PER_BUYER = 10
 
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)
