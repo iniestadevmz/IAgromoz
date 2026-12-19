@@ -256,6 +256,11 @@ class UserViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, GenericVie
         with db_transaction.atomic():
             user.role = new_role
             user.save()
+            # Um pedido antigo à espera do admin deixa de fazer sentido: fecha-o
+            # aqui (com .update(), sem disparar a notificação de aprovação).
+            from django.utils import timezone
+            UpgradeRequest.objects.filter(user=user, status='PENDING').update(
+                status='APPROVED', reviewed_at=timezone.now())
 
             if new_role == 'PRODUCER':
                 ProducerProfile.objects.update_or_create(

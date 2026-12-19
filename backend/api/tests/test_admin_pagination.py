@@ -116,3 +116,20 @@ class UpgradeRequestAdminTests(APITestCase):
         self.assertEqual(r.status_code, 200, r.data)
         normal.refresh_from_db()
         self.assertEqual(normal.role, 'PRODUCER')
+
+    def test_immediate_upgrade_closes_pending_request(self):
+        admin = User.objects.create_user(
+            email='adm2@t.test', password='x', first_name='Ad', last_name='Min', role='ADMIN')
+        normal = User.objects.create_user(
+            email='n2@t.test', password='x', first_name='Rui', last_name='Lopes', role='NORMAL')
+        self.client.force_authenticate(normal)
+        self.client.post('/api/users/upgrade-to-producer/',
+                         {'contact': '841234567', 'farm_address': 'Bairro Central, Maputo'})
+        r = self.client.post('/api/users/upgrade-role/',
+                             {'role': 'PRODUCER', 'contact': '841234567', 'farm_address': 'Bairro Central, Maputo'})
+        self.assertEqual(r.status_code, 200, r.data)
+        normal.refresh_from_db()
+        self.assertEqual(normal.role, 'PRODUCER')
+        self.client.force_authenticate(admin)
+        r = self.client.get('/api/admin-dashboard/users/upgrade-requests/')
+        self.assertEqual(r.data, [])
