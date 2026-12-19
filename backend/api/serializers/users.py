@@ -5,6 +5,27 @@ from .location import DistrictSerializer
 from api.models.marketplace import average_seller_rating, total_seller_ratings
 
 
+# ── NUIT ─────────────────────────────────────────────────────────────────────
+
+NUIT_REQUIRED_TYPES = ('COMPANY', 'COOPERATIVE')
+
+
+def clean_nuit(seller_type, nuit):
+    """
+    NUIT de 9 dígitos. Obrigatório para Empresa e Cooperativa (decisão de
+    19/12/2026); opcional para Individual, mas se vier tem de ser válido.
+    Devolve o NUIT sem espaços nem hífens.
+    """
+    value = ''.join(ch for ch in str(nuit or '') if ch not in ' -.')
+    if not value:
+        if seller_type in NUIT_REQUIRED_TYPES:
+            raise serializers.ValidationError({'nuit': 'O NUIT é obrigatório para empresas e cooperativas.'})
+        return ''
+    if not (value.isdigit() and len(value) == 9):
+        raise serializers.ValidationError({'nuit': 'O NUIT tem de ter 9 dígitos.'})
+    return value
+
+
 # ── Base user fields shared across registration serializers ──────────────────
 
 class BaseRegisterSerializer(serializers.ModelSerializer):
@@ -59,6 +80,11 @@ class SellerRegisterSerializer(BaseRegisterSerializer):
         fields = BaseRegisterSerializer.Meta.fields + [
             'seller_type', 'store_name', 'nuit', 'contact', 'store_address'
         ]
+
+    def validate(self, data):
+        data = super().validate(data)
+        data['nuit'] = clean_nuit(data.get('seller_type'), data.get('nuit'))
+        return data
 
     def create(self, validated_data):
         profile_data = {
@@ -253,4 +279,5 @@ class UpgradeRoleSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'contact': 'Obrigatório para Vendedor.'})
             if not data.get('store_address'):
                 raise serializers.ValidationError({'store_address': 'Obrigatório para Vendedor.'})
+            data['nuit'] = clean_nuit(data.get('seller_type'), data.get('nuit'))
         return data

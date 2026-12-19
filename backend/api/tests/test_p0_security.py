@@ -237,3 +237,45 @@ class NoEmailLeakTests(P0Base):
         r = self.client.get('/api/seller-dashboard/')
         self.assertEqual(r.status_code, 200)
         self.assertNotIn('semnome@t.test', r.content.decode())
+
+
+class NuitRulesTests(P0Base):
+    """Decisão de 19/12/2026: NUIT de 9 dígitos obrigatório para empresa e cooperativa."""
+
+    def _seller(self, **extra):
+        data = {
+            'email': 'loja@t.test', 'password': 'Senha-Forte-2026',
+            'first_name': 'Lo', 'last_name': 'Ja', 'store_name': 'Loja',
+            'contact': '841234567', 'store_address': 'Maputo',
+        }
+        data.update(extra)
+        return self.client.post('/api/users/register/seller/', data)
+
+    def test_company_without_nuit_rejected(self):
+        r = self._seller(seller_type='COMPANY')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('nuit', r.data)
+
+    def test_cooperative_with_bad_nuit_rejected(self):
+        r = self._seller(seller_type='COOPERATIVE', nuit='12345')
+        self.assertEqual(r.status_code, 400)
+
+    def test_company_with_valid_nuit_accepted(self):
+        r = self._seller(seller_type='COMPANY', nuit='123 456 789')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(User.objects.get(email='loja@t.test').seller_profile.nuit, '123456789')
+
+    def test_individual_without_nuit_accepted(self):
+        r = self._seller(seller_type='INDIVIDUAL')
+        self.assertEqual(r.status_code, 201, r.data)
+
+    def test_upgrade_to_company_requires_nuit(self):
+        self.login(self.attacker)
+        body = {'role': 'SELLER', 'seller_type': 'COMPANY', 'store_name': 'Loja',
+                'contact': '841234567', 'store_address': 'Maputo'}
+        r = self.client.post('/api/users/upgrade-role/', body)
+        self.assertEqual(r.status_code, 400)
+        self.attacker.refresh_from_db()
+        self.assertEqual(self.attacker.role, 'NORMAL')
+        r = self.client.post('/api/users/upgrade-role/', {**body, 'nuit': '123456789'})
+        self.assertEqual(r.status_code, 200, r.data)
