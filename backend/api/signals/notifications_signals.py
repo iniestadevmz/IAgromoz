@@ -27,7 +27,7 @@ def notify_seller_on_purchase(sender, instance, created, **kwargs):
             buyer_name = instance.buyer.get_public_name()
             Notification.objects.create(
                 recipient=instance.seller,
-                message=f"{buyer_name} wants to buy '{instance.product.name}'."
+                message=f"{buyer_name} reservou '{instance.product.name}'. Confirme se tem o produto disponível."
             )
         except Exception:
             pass
@@ -43,8 +43,8 @@ def notify_buyer_on_confirmation(sender, instance, created, **kwargs):
             Notification.objects.create(
                 recipient=instance.buyer,
                 message=(
-                    f"'{instance.product.name}' foi confirmado por {seller_name}. "
-                    f"Proceda ao pagamento para concluir a compra."
+                    f"{seller_name} confirmou a sua reserva de '{instance.product.name}'. "
+                    f"Combine a entrega no chat da reserva."
                 )
             )
         except Exception:
@@ -69,6 +69,23 @@ def notify_seller_on_payment(sender, instance, created, **kwargs):
             pass
 
 
+@receiver(post_save, sender='api.Transaction')
+def notify_on_cancellation(sender, instance, created, **kwargs):
+    """Avisa comprador e vendedor quando a reserva é cancelada (ou expira)."""
+    if not created and instance.status == 'CANCELLED':
+        try:
+            from api.models.notifications import Notification
+            name = instance.product.name
+            Notification.objects.bulk_create([
+                Notification(recipient=instance.buyer,
+                             message=f"A sua reserva de '{name}' foi cancelada."),
+                Notification(recipient=instance.seller,
+                             message=f"A reserva de '{name}' feita por {instance.buyer.get_public_name()} foi cancelada."),
+            ])
+        except Exception:
+            pass
+
+
 @receiver(post_save, sender='api.UpgradeRequest')
 def handle_upgrade_request(sender, instance, created, **kwargs):
     """Notify admins on new request; notify user on decision."""
@@ -84,8 +101,8 @@ def handle_upgrade_request(sender, instance, created, **kwargs):
                 Notification(
                     recipient=admin,
                     message=(
-                        f"User '{user_name}' requested an upgrade to Producer. "
-                        f"Review at: POST /api/users/{instance.user.id}/approve-upgrade/"
+                        f"{user_name} pediu para passar a Produtor. "
+                        f"Reveja o pedido no painel de administração."
                     )
                 )
                 for admin in admins
@@ -93,12 +110,12 @@ def handle_upgrade_request(sender, instance, created, **kwargs):
 
         elif not created and instance.status in ('APPROVED', 'REJECTED'):
             message = (
-                "Your upgrade request to Producer has been approved. "
-                "You can now list products on the marketplace."
+                "O seu pedido para passar a Produtor foi aprovado. "
+                "Já pode publicar produtos no Mercado."
                 if instance.status == 'APPROVED'
                 else
-                "Your upgrade request to Producer has been rejected by an admin. "
-                "You may submit a new request if you wish."
+                "O seu pedido para passar a Produtor foi recusado. "
+                "Pode enviar um novo pedido se quiser."
             )
             Notification.objects.create(recipient=instance.user, message=message)
     except Exception:

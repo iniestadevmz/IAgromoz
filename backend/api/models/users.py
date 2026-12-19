@@ -7,11 +7,20 @@ class UserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("O email é obrigatório")
-        email = self.normalize_email(email)
+        email = self.normalize_email(email).lower()
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
         return user
+
+    def get_by_natural_key(self, email):
+        # Login sem olhar a maiúsculas: VITIMA@t.test e vitima@t.test são a mesma conta.
+        # Contas antigas podem ter o mesmo email com maiúsculas diferentes:
+        # nesse caso vale a que coincide exatamente.
+        matches = list(self.filter(email__iexact=email)[:2])
+        if len(matches) == 1:
+            return matches[0]
+        return self.get(email=email)
 
     def create_superuser(self, email, password, **extra_fields):
         extra_fields.setdefault('is_staff', True)
@@ -19,14 +28,14 @@ class UserManager(BaseUserManager):
         extra_fields['role'] = 'ADMIN'
         if 'first_name' not in extra_fields:
             raise ValueError("Campo first_name é obrigatório")
-        elif 'first_name' not in extra_fields:
+        if 'last_name' not in extra_fields:
             raise ValueError("Campo last_name é obrigatório")
         return self.create_user(email, password, **extra_fields)
 
     def create_google_user(self, email, google_id, first_name='', last_name='', avatar=''):
         """Cria utilizador via Google sem password."""
         user = self.model(
-            email=self.normalize_email(email),
+            email=self.normalize_email(email).lower(),
             first_name=first_name,
             last_name=last_name,
             google_id=google_id,

@@ -98,7 +98,7 @@ class TechniqueOwnershipTests(P0Base):
 
     def test_other_user_cannot_edit(self):
         self.login(self.attacker)
-        r = self.client.patch(f'/api/techniques/{self.tech.id}/', {'description': 'ALTERADO'})
+        r = self.client.patch(f'/api/techniques/{self.tech.id}/', {'description': 'ALTERADO pelo atacante para enganar todos'})
         self.assertEqual(r.status_code, 403)
         self.tech.refresh_from_db()
         self.assertEqual(self.tech.description, 'Original')
@@ -111,7 +111,7 @@ class TechniqueOwnershipTests(P0Base):
 
     def test_owner_can_edit_and_delete(self):
         self.login(self.victim)
-        r = self.client.patch(f'/api/techniques/{self.tech.id}/', {'description': 'Nova'})
+        r = self.client.patch(f'/api/techniques/{self.tech.id}/', {'description': 'Nova descrição com detalhe suficiente'})
         self.assertEqual(r.status_code, 200)
         r = self.client.delete(f'/api/techniques/{self.tech.id}/')
         self.assertEqual(r.status_code, 204)
@@ -242,8 +242,14 @@ class NoEmailLeakTests(P0Base):
 class NuitRulesTests(P0Base):
     """Decisão de 19/12/2026: NUIT de 9 dígitos obrigatório para empresa e cooperativa."""
 
+    def setUp(self):
+        super().setUp()
+        from api.models.location import Province, District
+        self.district = District.objects.create(name='KaMpfumo', province=Province.objects.create(name='Maputo Cidade'))
+
     def _seller(self, **extra):
         data = {
+            'district_id': self.district.id,
             'email': 'loja@t.test', 'password': 'Senha-Forte-2026',
             'first_name': 'Lo', 'last_name': 'Ja', 'store_name': 'Loja',
             'contact': '841234567', 'store_address': 'Maputo',

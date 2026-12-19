@@ -261,6 +261,11 @@ PAYMENT_MODE = os.getenv('PAYMENT_MODE', 'MOCK')
 # como PAGA sem pagar, por isso ficam desligadas por omissão.
 PAYMENTS_ENABLED = config('PAYMENTS_ENABLED', default=False, cast=bool)
 
+# Reservas do mercado: prazo para o vendedor confirmar e limites por comprador.
+RESERVATION_TTL_HOURS = config('RESERVATION_TTL_HOURS', default=48, cast=int)
+MAX_PENDING_RESERVATIONS_PER_PRODUCT = 3
+MAX_PENDING_RESERVATIONS_PER_BUYER = 10
+
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)
 MOCK_PAYMENT_RESULT = os.getenv('MOCK_PAYMENT_RESULT', None)

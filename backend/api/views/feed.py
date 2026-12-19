@@ -5,7 +5,7 @@ from django.utils import timezone
 from datetime import timedelta
 from api.models.feed import Post, PostPhoto, PostProduct, Comment
 from api.models.marketplace import Product
-from api.serializers.feed import PostSerializer, PostPhotoSerializer, CommentSerializer, build_comment_tree
+from api.serializers.feed import PostSerializer, PostPhotoSerializer, CommentSerializer, build_comment_tree, validate_image_file
 from api.serializers.marketplace import ProductSerializer
 from api.permissions import IsOwnerOrAdminDelete, IsPublic, IsNotSeller
 from rest_framework.response import Response
@@ -45,15 +45,15 @@ class PostViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         post = self.get_object()
         if post.author != self.request.user:
-            raise PermissionDenied("You can only edit your own post.")
+            raise PermissionDenied("Só pode editar as suas publicações.")
         if timezone.now() - post.created_at > EDIT_LIMIT:
-            raise PermissionDenied("Edit window expired (10 minutes).")
+            raise PermissionDenied("Já passaram os 10 minutos para editar.")
         serializer.save()
 
     def perform_destroy(self, instance):
         user = self.request.user
         if instance.author != user and getattr(user, 'role', '') != 'ADMIN':
-            raise PermissionDenied("You do not have permission to delete this post.")
+            raise PermissionDenied("Não tem permissão para apagar esta publicação.")
         instance.delete()
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated],
@@ -99,7 +99,7 @@ class PostViewSet(viewsets.ModelViewSet):
         except Product.DoesNotExist:
             return Response({"detail": "Produto não encontrado ou não é seu."}, status=404)
 
-        label = request.data.get('label', 'Ver produto')
+        label = str(request.data.get('label') or 'Ver produto').strip()[:100] or 'Ver produto'
         pp, created = PostProduct.objects.get_or_create(
             post=post, product=product,
             defaults={'label': label}
@@ -148,12 +148,13 @@ class PostViewSet(viewsets.ModelViewSet):
         """POST /feed/posts/{id}/add_photo/ — adiciona até 5 fotos."""
         post = self.get_object()
         if post.author != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         if post.photos.count() >= 5:
             return Response({"detail": "Máximo de 5 fotos atingido."}, status=400)
         image = request.FILES.get('image')
         if not image:
             return Response({"detail": "Nenhuma imagem enviada."}, status=400)
+        validate_image_file(image)  # antes este caminho aceitava qualquer ficheiro
         photo = PostPhoto.objects.create(
             post=post,
             image=image,
@@ -167,7 +168,7 @@ class PostViewSet(viewsets.ModelViewSet):
         """DELETE /feed/posts/{id}/remove_photo/{photo_id}/"""
         post = self.get_object()
         if post.author != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         try:
             photo = post.photos.get(id=photo_id)
         except PostPhoto.DoesNotExist:
@@ -204,12 +205,12 @@ class CommentViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         comment = self.get_object()
         if self.request.user != comment.author:
-            raise PermissionDenied("Not authorized to update this comment.")
+            raise PermissionDenied("Só pode editar os seus comentários.")
         if timezone.now() - comment.created_at > EDIT_LIMIT:
-            raise PermissionDenied("Edit window expired (10 minutes).")
+            raise PermissionDenied("Já passaram os 10 minutos para editar.")
         serializer.save()
 
     def perform_destroy(self, instance):
         if self.request.user != instance.author and not self.request.user.is_staff:
-            raise PermissionDenied("Not authorized to delete this comment.")
+            raise PermissionDenied("Não tem permissão para apagar este comentário.")
         instance.delete()

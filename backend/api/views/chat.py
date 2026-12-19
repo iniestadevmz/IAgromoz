@@ -76,7 +76,7 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
                 try:
                     session = ChatSession.objects.get(id=session_id, user=request.user)
                 except ChatSession.DoesNotExist:
-                    return Response({"error": "Session not found."}, status=status.HTTP_404_NOT_FOUND)
+                    return Response({"error": "Conversa não encontrada."}, status=status.HTTP_404_NOT_FOUND)
 
                 if session.title == DEFAULT_TITLE:
                     words = str(user_message).strip().split()[:6]
