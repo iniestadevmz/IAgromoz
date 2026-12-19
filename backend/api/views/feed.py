@@ -21,13 +21,23 @@ class PostViewSet(viewsets.ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
+        from django.db.models import Count, Exists, OuterRef
         qs = (
             Post.objects
             .select_related('author', 'district__province')
-            .prefetch_related('post_products__product__district__province')
-            .all()
+            .prefetch_related('photos', 'post_products__product__district__province')
+            # Contagens numa só consulta (antes: 2 consultas extra por publicação).
+            .annotate(
+                comments_count=Count('comments', distinct=True),
+                likes_count=Count('likes', distinct=True),
+            )
             .order_by('-created_at')
         )
+        user = self.request.user
+        if user.is_authenticated:
+            qs = qs.annotate(user_liked=Exists(
+                Post.likes.through.objects.filter(post_id=OuterRef('pk'), user_id=user.id)
+            ))
         category = self.request.query_params.get('category')
         if category:
             qs = qs.filter(category=category)
@@ -38,6 +48,13 @@ class PostViewSet(viewsets.ModelViewSet):
         if self.request.query_params.get('mine') == 'true' and self.request.user.is_authenticated:
             qs = qs.filter(author=self.request.user)
         return qs
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # A lista não leva os comentários embutidos (pesavam muito numa rede
+        # fraca); vão só no detalhe e em /feed/comments/?post=.
+        context['include_comments'] = self.action != 'list'
+        return context
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)

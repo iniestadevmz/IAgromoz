@@ -26,9 +26,34 @@ class ProductViewSet(viewsets.ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
+        from django.db.models import Avg, Count, Exists, OuterRef
+        from decimal import Decimal, InvalidOperation
         qs = Product.objects.select_related(
             'seller', 'district__province'
-        ).prefetch_related('photos', 'units').order_by('-created_at')
+        ).prefetch_related('photos', 'units').annotate(
+            # Média e total numa só consulta (antes: 3 consultas extra por produto).
+            avg_rating=Avg('ratings__score'),
+            ratings_count=Count('ratings', distinct=True),
+        ).order_by('-created_at')
+        user = self.request.user
+        if user.is_authenticated:
+            qs = qs.annotate(user_has_rated=Exists(
+                Rating.objects.filter(product_id=OuterRef('pk'), user_id=user.id)
+            ))
+
+        # ?search= procura no nome e na descrição.
+        search = (self.request.query_params.get('search') or '').strip()[:100]
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search))
+
+        # ?min_price= / ?max_price=
+        for param, lookup in (('min_price', 'price__gte'), ('max_price', 'price__lte')):
+            raw = self.request.query_params.get(param)
+            if raw:
+                try:
+                    qs = qs.filter(**{lookup: Decimal(raw)})
+                except (InvalidOperation, ValueError):
+                    pass
 
         seller = self.request.query_params.get('seller')
         if seller:
@@ -50,6 +75,14 @@ class ProductViewSet(viewsets.ModelViewSet):
         if district:
             qs = qs.filter(district__id=district)
 
+        # Na lista pública, produtos sem stock ficam escondidos. O dono vê os
+        # seus (seller=eu ou mine=true) e ?include_out_of_stock=true mostra todos.
+        own = (self.request.query_params.get('mine') == 'true'
+               or (seller and user.is_authenticated and str(user.id) == str(seller)))
+        if (self.action == 'list' and not own
+                and self.request.query_params.get('include_out_of_stock') != 'true'):
+            qs = qs.filter(stock_quantity__gt=0)
+
         return qs
 
     def get_permissions(self):
@@ -69,13 +102,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         if not self.request.user.can_sell:
-            raise PermissionDenied("You are not authorized to sell products.")
+            raise PermissionDenied("Não tem permissão para vender produtos.")
         serializer.save(seller=self.request.user)
 
     def perform_update(self, serializer):
         product = self.get_object()
         if product.seller != self.request.user:
-            raise PermissionDenied("You can only edit your own products.")
+            raise PermissionDenied("Só pode editar os seus produtos.")
         serializer.save()
 
     @action(detail=False, methods=['get'], permission_classes=[])

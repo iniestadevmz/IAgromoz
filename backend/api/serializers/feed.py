@@ -95,6 +95,7 @@ class PostSerializer(serializers.ModelSerializer):
     province = serializers.SerializerMethodField()
     district_name = serializers.SerializerMethodField()
     linked_products = serializers.SerializerMethodField()
+    comments_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -103,7 +104,7 @@ class PostSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'category',
             'district', 'district_name', 'province',
             'linked_products',
-            'comments', 'total_likes', 'liked',
+            'comments', 'comments_count', 'total_likes', 'liked',
         ]
         read_only_fields = ['author', 'photos', 'province', 'district_name', 'linked_products']
 
@@ -121,14 +122,28 @@ class PostSerializer(serializers.ModelSerializer):
     def get_district_name(self, obj):
         return obj.district.name if obj.district else None
 
+    # Os valores anotados no queryset evitam uma consulta por publicação;
+    # sem anotação (ex.: depois de criar) conta-se como antes.
+    def get_comments_count(self, obj):
+        n = getattr(obj, 'comments_count', None)
+        return n if n is not None else obj.comments.count()
+
     def get_total_likes(self, obj):
-        return obj.likes.count()
+        n = getattr(obj, 'likes_count', None)
+        return n if n is not None else obj.likes.count()
 
     def get_liked(self, obj):
         request = self.context.get('request')
-        if request and request.user.is_authenticated:
-            return obj.likes.filter(id=request.user.id).exists()
-        return False
+        if not (request and request.user.is_authenticated):
+            return False
+        liked = getattr(obj, 'user_liked', None)
+        return liked if liked is not None else obj.likes.filter(id=request.user.id).exists()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Retirar o campo (e não só a chave no fim) evita calcular os comentários.
+        if not self.context.get('include_comments', True):
+            self.fields.pop('comments', None)
 
     def get_comments(self, obj):
         all_comments = obj.comments.select_related('author').all().order_by('created_at')
@@ -136,8 +151,9 @@ class PostSerializer(serializers.ModelSerializer):
         return CommentSerializer(tree, many=True, context=self.context).data
 
     def get_linked_products(self, obj):
-        qs = obj.post_products.select_related('product__district__province')
-        return PostProductSerializer(qs, many=True).data
+        # .all() usa o prefetch do queryset; um select_related aqui fazia uma
+        # consulta nova por publicação.
+        return PostProductSerializer(obj.post_products.all(), many=True).data
 
     def create(self, validated_data):
         validated_data['author'] = self.context['request'].user

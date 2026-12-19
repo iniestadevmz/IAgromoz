@@ -110,18 +110,25 @@ class ProductSerializer(serializers.ModelSerializer):
             return obj.district.province.name
         return None
 
+    # Os valores anotados no queryset evitam consultas por produto;
+    # sem anotação (ex.: depois de criar) calcula-se como antes.
     def get_average_rating(self, obj):
-        avg = obj.ratings.aggregate(avg=Avg('score'))['avg'] or 0
+        if hasattr(obj, 'avg_rating'):
+            avg = obj.avg_rating or 0
+        else:
+            avg = obj.ratings.aggregate(avg=Avg('score'))['avg'] or 0
         return round(avg, 1)
 
     def get_total_ratings(self, obj):
-        return obj.ratings.count()
+        n = getattr(obj, 'ratings_count', None)
+        return n if n is not None else obj.ratings.count()
 
     def get_user_rated(self, obj):
         request = self.context.get('request')
-        if request and request.user.is_authenticated:
-            return obj.ratings.filter(user=request.user).exists()
-        return False
+        if not (request and request.user.is_authenticated):
+            return False
+        rated = getattr(obj, 'user_has_rated', None)
+        return rated if rated is not None else obj.ratings.filter(user=request.user).exists()
 
     def validate_name(self, value):
         return clean_text(value, 'O nome do produto', min_len=2, max_len=200)
