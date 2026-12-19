@@ -266,6 +266,11 @@ RESERVATION_TTL_HOURS = config('RESERVATION_TTL_HOURS', default=48, cast=int)
 MAX_PENDING_RESERVATIONS_PER_PRODUCT = 3
 MAX_PENDING_RESERVATIONS_PER_BUYER = 10
 
+# Diagnóstico por foto (Chat IA): limite mensal por perfil; None = sem limite.
+# Quando houver planos no backend, o limite passa a vir do plano
+# (direito photo_diagnoses_per_month) — ver api/ia/diagnosis.py.
+PHOTO_DIAGNOSIS_LIMITS = {'NORMAL': 3, 'PRODUCER': 15, 'SELLER': 5, 'ADMIN': None}
+
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)
 MOCK_PAYMENT_RESULT = os.getenv('MOCK_PAYMENT_RESULT', None)

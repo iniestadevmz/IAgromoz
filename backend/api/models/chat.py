@@ -19,6 +19,8 @@ class ChatMessage(models.Model):
     is_bot = models.BooleanField(default=False)
     timestamp = models.DateTimeField(auto_now_add=True)
     user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    # Foto enviada para diagnóstico (só nas mensagens do utilizador).
+    image = models.ImageField(upload_to='iagromoz/diagnoses/', null=True, blank=True)
 
     def __str__(self):
         author = "Bot" if self.is_bot else (self.user or self.session.user)

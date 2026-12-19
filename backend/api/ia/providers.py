@@ -34,3 +34,22 @@ def generate_response_google(prompt: str) -> str:
         logger.exception("Erro ao chamar a API do Gemini: %s", str(e))
 
         return "Desculpe, ocorreu um erro ao processar a sua pergunta. Tente novamente."
+
+
+def generate_diagnosis_google(prompt: str, image_bytes: bytes, mime_type: str):
+    """Envia a foto e o pedido ao Gemini. Devolve (texto, ok): com ok=False o
+    diagnóstico não é gravado nem conta para o limite do utilizador."""
+    from google.genai import types
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.1-flash-lite",
+            contents=[types.Part.from_bytes(data=image_bytes, mime_type=mime_type), prompt],
+        )
+        if not response.text:
+            logger.error("Gemini sem texto no diagnóstico. Response ID: %s",
+                         getattr(response, 'response_id', None))
+            return "", False
+        return response.text, True
+    except Exception as e:
+        logger.exception("Erro ao chamar o Gemini no diagnóstico: %s", str(e))
+        return "", False
