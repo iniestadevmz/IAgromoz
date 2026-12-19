@@ -1,4 +1,5 @@
-from rest_framework.viewsets import ModelViewSet
+from rest_framework.viewsets import GenericViewSet
+from rest_framework import mixins
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -21,7 +22,7 @@ from api.serializers.users import (
 )
 
 
-class UserViewSet(ModelViewSet):
+class UserViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, GenericViewSet):
     """
     Central user viewset. All registration and profile management lives here.
 
@@ -43,8 +44,26 @@ class UserViewSet(ModelViewSet):
       POST /users/upgrade-to-producer/
       POST /users/logout/
     """
+    # Sem list/create/destroy: listar, criar e apagar contas era possível a
+    # qualquer utilizador autenticado. A gestão de contas é feita em
+    # /admin-dashboard/users/ e o registo nas ações register_*.
     queryset = User.objects.all()
     serializer_class = UserSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        """O próprio vê tudo; os outros só veem nome, foto e papel (sem email)."""
+        target = self.get_object()
+        if target == request.user:
+            return Response(UserSerializer(target).data)
+        photo = target.profile_photo.url if getattr(target, 'profile_photo', None) and hasattr(target.profile_photo, 'url') else None
+        return Response({
+            "id": target.id,
+            "first_name": target.first_name,
+            "last_name": target.last_name,
+            "full_name": target.get_full_name(),
+            "profile_photo": photo,
+            "role": target.role,
+        })
 
     def get_permissions(self):
         public_actions = ['register_normal', 'register_producer', 'register_seller']

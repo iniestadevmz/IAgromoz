@@ -3,6 +3,8 @@ from rest_framework.viewsets import ModelViewSet
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
+from django.db.models import F
 from api.models.techniques import Technique
 from api.models.votes import TechniqueVote
 from api.serializers.techniques import TechniqueSerializer
@@ -21,12 +23,21 @@ class TechniqueViewSet(ModelViewSet):
         context['request'] = self.request
         return context
 
+    @staticmethod
+    def _is_admin(user):
+        return getattr(user, 'role', '') == 'ADMIN' or user.is_staff
+
+    def perform_update(self, serializer):
+        # Só o autor edita a sua técnica (nem o admin edita o texto de outro).
+        if serializer.instance.created_by_id != self.request.user.id:
+            raise PermissionDenied("Só o autor pode editar esta técnica.")
+        serializer.save()
+
     def perform_destroy(self, instance):
+        # Antes devolvia um Response que o DRF ignorava: respondia 204 sem apagar.
         user = self.request.user
-        if user != instance.created_by and not user.is_staff:
-            return Response(
-                {"detail":"You have no permission to delete this technique."},
-                status=status.HTTP_403_FORBIDDEN)
+        if instance.created_by_id != user.id and not self._is_admin(user):
+            raise PermissionDenied("Não tem permissão para apagar esta técnica.")
         instance.delete()
 
 
@@ -49,12 +60,10 @@ class TechniqueVoteView(APIView):
 
         TechniqueVote.objects.create(user=request.user, technique=technique, vote=vote)
 
-        if vote == 'APPROVE':
-            technique.approval_votes += 1
-        else:
-            technique.rejection_votes += 1
-
-        technique.save()
+        # Incremento atómico: com "+= 1" e save() votos simultâneos perdiam-se.
+        field = 'approval_votes' if vote == 'APPROVE' else 'rejection_votes'
+        Technique.objects.filter(pk=technique.pk).update(**{field: F(field) + 1})
+        technique.refresh_from_db()
         technique.evaluate()
 
         return Response({"technique_status": technique.status}, status=status.HTTP_200_OK)

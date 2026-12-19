@@ -116,3 +116,8 @@ class ReservationChatView(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
         obj = self.get_object()
         serializer = self.get_serializer(obj, context={'request': request})
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'], url_path='chat')
+    def chat(self, request, pk=None):
+        """GET /marketplace/reservations/{id}/chat/ — a rota que o frontend usa."""
+        return self.retrieve(request, pk=pk)

@@ -136,6 +136,11 @@ class TransactionSerializer(serializers.ModelSerializer):
     seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
     product_name = serializers.CharField(source='product.name', read_only=True)
     unit_name = serializers.CharField(source='unit.name', read_only=True, default=None)
+    # IDs para o frontend ligar ao produto e abrir o chat sem pedidos extra.
+    product_id = serializers.IntegerField(read_only=True)
+    buyer_id = serializers.IntegerField(read_only=True)
+    seller_id = serializers.IntegerField(read_only=True)
+    chat_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Transaction
@@ -143,8 +148,13 @@ class TransactionSerializer(serializers.ModelSerializer):
             'id', 'buyer_name', 'seller_name', 'product_name',
             'unit_name', 'quantity', 'total_base_quantity',
             'amount', 'status', 'created_at',
+            'product_id', 'buyer_id', 'seller_id', 'chat_id',
         ]
         read_only_fields = [
             'amount', 'status', 'created_at',
             'total_base_quantity', 'unit_name',
         ]
+
+    def get_chat_id(self, obj):
+        link = getattr(obj, 'chat_reservation', None) if hasattr(obj, 'chat_reservation') else None
+        return link.chat_id if link else None
