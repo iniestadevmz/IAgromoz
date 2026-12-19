@@ -341,10 +341,20 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 class UpgradeRequestSerializer(serializers.ModelSerializer):
+    # O admin precisa de saber de quem é o pedido para o aprovar
+    # (POST /users/{user_id}/approve-upgrade/).
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    user_name = serializers.SerializerMethodField()
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+
     class Meta:
         model = UpgradeRequest
-        fields = ['id', 'contact', 'farm_address', 'status', 'created_at', 'reviewed_at']
+        fields = ['id', 'user_id', 'user_name', 'user_email', 'contact', 'farm_address',
+                  'status', 'created_at', 'reviewed_at']
         read_only_fields = ['id', 'status', 'created_at', 'reviewed_at']
+
+    def get_user_name(self, obj):
+        return obj.user.get_public_name()
 
 
 class UpgradeRoleSerializer(serializers.Serializer):

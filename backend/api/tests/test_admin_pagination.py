@@ -89,3 +89,30 @@ class AdminPaginationTests(APITestCase):
     def test_non_admin_is_refused(self):
         self.client.force_authenticate(self.seller)
         self.assertEqual(self.client.get('/api/admin-dashboard/users/').status_code, 403)
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASH)
+class UpgradeRequestAdminTests(APITestCase):
+    """O admin consegue ver de quem é o pedido e aprová-lo (antes o
+    serializer não devolvia o utilizador e o botão chamava /users/undefined/)."""
+
+    def test_admin_sees_owner_and_approves(self):
+        admin = User.objects.create_user(
+            email='adm@t.test', password='x', first_name='Ad', last_name='Min', role='ADMIN')
+        normal = User.objects.create_user(
+            email='n@t.test', password='x', first_name='Ana', last_name='Silva', role='NORMAL')
+        self.client.force_authenticate(normal)
+        r = self.client.post('/api/users/upgrade-to-producer/',
+                             {'contact': '841234567', 'farm_address': 'Bairro Central, Maputo'})
+        self.assertIn(r.status_code, (200, 201), r.data)
+
+        self.client.force_authenticate(admin)
+        r = self.client.get('/api/admin-dashboard/users/upgrade-requests/')
+        row = r.data[0]
+        self.assertEqual(row['user_id'], normal.id)
+        self.assertEqual(row['user_name'], 'Ana Silva')
+
+        r = self.client.post(f"/api/users/{row['user_id']}/approve-upgrade/", {'decision': 'APPROVED'})
+        self.assertEqual(r.status_code, 200, r.data)
+        normal.refresh_from_db()
+        self.assertEqual(normal.role, 'PRODUCER')
