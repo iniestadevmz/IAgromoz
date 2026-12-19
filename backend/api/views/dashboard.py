@@ -3,12 +3,13 @@ from rest_framework.response import Response
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Avg, Sum, Q
+from django.db.models import Count, Avg, Sum, Q, Exists, OuterRef
 from django.db.models.functions import  TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 from datetime import timedelta, date
 
 from api.permissions import IsAdmin
+from api.pagination import paginated
 from api.models.marketplace import Product, Transaction, Rating
 from api.models.payment import Payment
 from api.models.feed import Post, Comment
@@ -260,13 +261,13 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
             qs = qs.filter(role=role.upper())
         if is_active is not None:
             qs = qs.filter(is_active=is_active.lower() == 'true')
-        return Response(UserSerializer(qs, many=True).data)
+        return paginated(request, self, qs, UserSerializer)
 
     def retrieve(self, request, pk=None):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         return Response(UserSerializer(user).data)
 
     @action(detail=True, methods=['post'], url_path='deactivate')
@@ -274,9 +275,9 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot deactivate another admin."}, status=400)
+            return Response({"detail": "Não pode desativar outro administrador."}, status=400)
         user.is_active = False
         user.save()
         return Response({"detail": f"User '{user.email}' deactivated."})
@@ -286,7 +287,7 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         user.is_active = True
         user.save()
         return Response({"detail": f"User '{user.email}' activated."})
@@ -296,11 +297,11 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot delete another admin."}, status=400)
+            return Response({"detail": "Não pode apagar outro administrador."}, status=400)
         user.delete()
-        return Response({"detail": "User deleted."}, status=204)
+        return Response({"detail": "Utilizador apagado."}, status=204)
 
     @action(detail=False, methods=['get'], url_path='upgrade-requests')
     def upgrade_requests(self, request):
@@ -322,20 +323,26 @@ class AdminProductManagementViewSet(viewsets.ViewSet):
     def list(self, request):
         category = request.query_params.get('category')
         seller_id = request.query_params.get('seller')
-        qs = Product.objects.select_related('seller', 'district').order_by('-created_at')
+        qs = (Product.objects.select_related('seller', 'district__province')
+              .prefetch_related('photos', 'units')
+              .annotate(avg_rating=Avg('ratings__score'),
+                        ratings_count=Count('ratings', distinct=True),
+                        user_has_rated=Exists(Rating.objects.filter(
+                            product_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
         if seller_id:
             qs = qs.filter(seller_id=seller_id)
-        return Response(ProductSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, ProductSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
             product = Product.objects.get(pk=pk)
         except Product.DoesNotExist:
-            return Response({"detail": "Product not found."}, status=404)
+            return Response({"detail": "Produto não encontrado."}, status=404)
         product.delete()
-        return Response({"detail": "Product deleted."}, status=204)
+        return Response({"detail": "Produto apagado."}, status=204)
 
 
 class AdminPostManagementViewSet(viewsets.ViewSet):
@@ -348,18 +355,26 @@ class AdminPostManagementViewSet(viewsets.ViewSet):
 
     def list(self, request):
         category = request.query_params.get('category')
-        qs = Post.objects.select_related('author').order_by('-created_at')
+        qs = (Post.objects.select_related('author', 'district__province')
+              .prefetch_related('photos', 'post_products__product__district__province')
+              .annotate(comments_count=Count('comments', distinct=True),
+                        likes_count=Count('likes', distinct=True),
+                        user_liked=Exists(Post.likes.through.objects.filter(
+                            post_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
-        return Response(PostSerializer(qs, many=True, context={'request': request}).data)
+        # Sem comentários embutidos, como na lista do feed.
+        return paginated(request, self, qs, PostSerializer,
+                         context={'request': request, 'include_comments': False})
 
     def destroy(self, request, pk=None):
         try:
             post = Post.objects.get(pk=pk)
         except Post.DoesNotExist:
-            return Response({"detail": "Post not found."}, status=404)
+            return Response({"detail": "Publicação não encontrada."}, status=404)
         post.delete()
-        return Response({"detail": "Post deleted."}, status=204)
+        return Response({"detail": "Publicação apagada."}, status=204)
 
 
 class AdminTechniqueManagementViewSet(viewsets.ViewSet):
@@ -377,35 +392,35 @@ class AdminTechniqueManagementViewSet(viewsets.ViewSet):
         qs = Technique.objects.select_related('created_by').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TechniqueSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, TechniqueSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.delete()
-        return Response({"detail": "Technique deleted."}, status=204)
+        return Response({"detail": "Técnica apagada."}, status=204)
 
     @action(detail=True, methods=['post'], url_path='validate')
     def validate_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'VALIDATED'
         technique.save()
-        return Response({"detail": "Technique validated."})
+        return Response({"detail": "Técnica validada."})
 
     @action(detail=True, methods=['post'], url_path='discard')
     def discard_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'DISCARDED'
         technique.save()
-        return Response({"detail": "Technique discarded."})
+        return Response({"detail": "Técnica descartada."})
 
 
 class AdminTransactionManagementViewSet(viewsets.ViewSet):
@@ -421,11 +436,11 @@ class AdminTransactionManagementViewSet(viewsets.ViewSet):
         qs = Transaction.objects.select_related('buyer', 'seller', 'product').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TransactionSerializer(qs, many=True).data)
+        return paginated(request, self, qs, TransactionSerializer)
 
     def retrieve(self, request, pk=None):
         try:
             tx = Transaction.objects.get(pk=pk)
         except Transaction.DoesNotExist:
-            return Response({"detail": "Transaction not found."}, status=404)
+            return Response({"detail": "Transação não encontrada."}, status=404)
         return Response(TransactionSerializer(tx).data)

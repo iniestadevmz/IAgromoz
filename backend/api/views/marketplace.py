@@ -11,9 +11,10 @@ from django.views.decorators.cache import cache_page
 from django.db.models import Q
 from django.contrib.auth import get_user_model
 from api.models.marketplace import Product, ProductPhoto, ProductUnit, Rating, Transaction
-from api.serializers.marketplace import ProductSerializer, ProductPhotoSerializer, ProductUnitSerializer, TransactionSerializer
+from api.serializers.marketplace import ProductSerializer, ProductPhotoSerializer, ProductUnitSerializer, TransactionSerializer, validate_image_file
 from api.permissions import IsAdminOrCanSell, IsAdminOrOwner, IsAdminOrBuyerOrSeller,IsPublic
 from api.services.marketplace_chat_service import get_or_create_chat_for_reservation, maybe_close_chat
+from api.services.reservations import expire_stale_reservations, check_buyer_limits, release_reservation
 
 User = get_user_model()
 
@@ -25,9 +26,34 @@ class ProductViewSet(viewsets.ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
+        from django.db.models import Avg, Count, Exists, OuterRef
+        from decimal import Decimal, InvalidOperation
         qs = Product.objects.select_related(
             'seller', 'district__province'
-        ).prefetch_related('photos', 'units').order_by('-created_at')
+        ).prefetch_related('photos', 'units').annotate(
+            # Média e total numa só consulta (antes: 3 consultas extra por produto).
+            avg_rating=Avg('ratings__score'),
+            ratings_count=Count('ratings', distinct=True),
+        ).order_by('-created_at')
+        user = self.request.user
+        if user.is_authenticated:
+            qs = qs.annotate(user_has_rated=Exists(
+                Rating.objects.filter(product_id=OuterRef('pk'), user_id=user.id)
+            ))
+
+        # ?search= procura no nome e na descrição.
+        search = (self.request.query_params.get('search') or '').strip()[:100]
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search))
+
+        # ?min_price= / ?max_price=
+        for param, lookup in (('min_price', 'price__gte'), ('max_price', 'price__lte')):
+            raw = self.request.query_params.get(param)
+            if raw:
+                try:
+                    qs = qs.filter(**{lookup: Decimal(raw)})
+                except (InvalidOperation, ValueError):
+                    pass
 
         seller = self.request.query_params.get('seller')
         if seller:
@@ -49,6 +75,14 @@ class ProductViewSet(viewsets.ModelViewSet):
         if district:
             qs = qs.filter(district__id=district)
 
+        # Na lista pública, produtos sem stock ficam escondidos. O dono vê os
+        # seus (seller=eu ou mine=true) e ?include_out_of_stock=true mostra todos.
+        own = (self.request.query_params.get('mine') == 'true'
+               or (seller and user.is_authenticated and str(user.id) == str(seller)))
+        if (self.action == 'list' and not own
+                and self.request.query_params.get('include_out_of_stock') != 'true'):
+            qs = qs.filter(stock_quantity__gt=0)
+
         return qs
 
     def get_permissions(self):
@@ -68,13 +102,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         if not self.request.user.can_sell:
-            raise PermissionDenied("You are not authorized to sell products.")
+            raise PermissionDenied("Não tem permissão para vender produtos.")
         serializer.save(seller=self.request.user)
 
     def perform_update(self, serializer):
         product = self.get_object()
         if product.seller != self.request.user:
-            raise PermissionDenied("You can only edit your own products.")
+            raise PermissionDenied("Só pode editar os seus produtos.")
         serializer.save()
 
     @action(detail=False, methods=['get'], permission_classes=[])
@@ -120,15 +154,22 @@ class ProductViewSet(viewsets.ModelViewSet):
         product = self.get_object()
 
         if product.seller == request.user:
-            return Response({"detail": "You cannot buy your own product."}, status=400)
+            return Response({"detail": "Não pode reservar o seu próprio produto."}, status=400)
 
+        # Reservas paradas há mais de 48 h devolvem o stock antes de contar.
+        expire_stale_reservations()
+        limit_error = check_buyer_limits(request.user, product)
+        if limit_error:
+            return Response({"detail": limit_error}, status=400)
+
+        from decimal import Decimal, InvalidOperation
         unit_id = request.data.get('unit_id')
         try:
-            quantity = float(request.data.get('quantity', 1))
-            if quantity <= 0:
+            quantity = Decimal(str(request.data.get('quantity', 1)))
+            if not quantity.is_finite() or quantity <= 0 or quantity != quantity.quantize(Decimal('0.01')):
                 raise ValueError
-        except (TypeError, ValueError):
-            return Response({"detail": "Quantidade inválida."}, status=400)
+        except (TypeError, ValueError, InvalidOperation):
+            return Response({"detail": "Quantidade inválida (número maior que zero, até 2 casas decimais)."}, status=400)
 
         unit = None
         if unit_id:
@@ -177,7 +218,7 @@ class ProductViewSet(viewsets.ModelViewSet):
 
             
 
-        return Response({"detail": "Reservation created.", "id": txn.id}, status=201)
+        return Response({"detail": "Reserva criada.", "id": txn.id}, status=201)
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated],
             parser_classes=[MultiPartParser, FormParser])
@@ -185,12 +226,13 @@ class ProductViewSet(viewsets.ModelViewSet):
         """POST /marketplace/products/{id}/add_photo/ — adiciona até 5 fotos."""
         product = self.get_object()
         if product.seller != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         if product.photos.count() >= 5:
             return Response({"detail": "Máximo de 5 fotos atingido."}, status=400)
         image = request.FILES.get('image')
         if not image:
             return Response({"detail": "Nenhuma imagem enviada."}, status=400)
+        validate_image_file(image)  # antes este caminho aceitava qualquer ficheiro
         photo = ProductPhoto.objects.create(
             product=product,
             image=image,
@@ -204,7 +246,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         """DELETE /marketplace/products/{id}/remove_photo/{photo_id}/"""
         product = self.get_object()
         if product.seller != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         try:
             photo = product.photos.get(id=photo_id)
         except ProductPhoto.DoesNotExist:
@@ -216,7 +258,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     def transactions(self, request, pk=None):
         product = self.get_object()
         if product.seller != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         return Response([
             {
                 "id": t.id, "buyer": t.buyer.id, "status": t.status,
@@ -325,14 +367,14 @@ class RatingViewSet(viewsets.ViewSet):
 
         if not product:
             return Response(
-                {"detail": "Product not found."},
+                {"detail": "Produto não encontrado."},
                 status=status.HTTP_404_NOT_FOUND
             )
 
         # Não pode avaliar o próprio produto
         if product.seller == request.user:
             return Response(
-                {"detail": "You cannot rate your own product."},
+                {"detail": "Não pode avaliar o seu próprio produto."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -382,21 +424,21 @@ class RatingViewSet(viewsets.ViewSet):
 
         if not seller:
             return Response(
-                {"detail": "Seller not found."},
+                {"detail": "Vendedor não encontrado."},
                 status=status.HTTP_404_NOT_FOUND
             )
 
         # Verificar se é vendedor
         if not seller.can_sell:
             return Response(
-                {"detail": "User is not a seller."},
+                {"detail": "Este utilizador não é vendedor."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         # Não pode avaliar a si próprio
         if seller == request.user:
             return Response(
-                {"detail": "You cannot rate yourself."},
+                {"detail": "Não pode avaliar-se a si próprio."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -427,24 +469,17 @@ class RatingViewSet(viewsets.ViewSet):
         Valida e cria a avaliação.
         """
 
-        # Validar score
+        # Nota inteira de 1 a 5 (antes aceitava 4,37).
         try:
-            score = float(request.data.get('score'))
+            raw = float(request.data.get('score'))
         except (TypeError, ValueError):
+            return Response({"detail": "Nota inválida."}, status=status.HTTP_400_BAD_REQUEST)
+        if raw != int(raw) or not 1 <= raw <= 5:
             return Response(
-                {"detail": "Invalid score."},
-                status=status.HTTP_400_BAD_REQUEST
+                {"detail": "A nota tem de ser um número inteiro de 1 a 5."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-
-        # Score deve estar entre 1 e 5
-        if score < 1 or score > 5:
-            return Response(
-                {
-                    "detail":
-                    "Score must be between 1 and 5."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        score = int(raw)
 
         # Evitar avaliação duplicada
         existing_rating = Rating.objects.filter(
@@ -457,13 +492,18 @@ class RatingViewSet(viewsets.ViewSet):
             return Response(
                 {
                     "detail":
-                    "You have already rated this item."
+                    "Já avaliou este item."
                 },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         # Comentário
-        comment = request.data.get('comment', '')
+        comment = str(request.data.get('comment', '') or '').strip()
+        if len(comment) > 1000:
+            return Response(
+                {"detail": "O comentário não pode ter mais de 1000 caracteres."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # Criar Rating
         rating = Rating.objects.create(
@@ -476,7 +516,7 @@ class RatingViewSet(viewsets.ViewSet):
 
         return Response(
             {
-                "detail": "Rating submitted successfully.",
+                "detail": "Avaliação enviada.",
                 "id": rating.id,
                 "score": rating.score,
                 "comment": rating.comment,
@@ -498,6 +538,9 @@ class TransactionViewSet(
     permission_classes = [IsAuthenticated, IsAdminOrBuyerOrSeller]
 
     def get_queryset(self):
+        # As reservas expiradas são canceladas antes de as listar ou de agir
+        # sobre elas (assim não depende de uma tarefa agendada).
+        expire_stale_reservations()
         user = self.request.user
         role_filter = self.request.query_params.get('role')
 
@@ -527,10 +570,10 @@ class TransactionViewSet(
     def confirm(self, request, pk=None):
         transaction = self.get_object()
         if transaction.seller != request.user:
-            return Response({"detail": "Not authorized."}, status=403)
+            return Response({"detail": "Não tem permissão."}, status=403)
         
         if transaction.status != "RESERVED":
-            return Response ({"detail":"Only RESERVED transactions can be reserved."}, status=400)
+            return Response({"detail": "Só se pode confirmar uma reserva pendente."}, status=400)
         
         with db_transaction.atomic():
             transaction.status = 'AWAITING_PAYMENT'
@@ -538,7 +581,7 @@ class TransactionViewSet(
             # Criar ou reutilizar chat de negociação para esta reserva
             get_or_create_chat_for_reservation(transaction)
 
-        return Response({"detail": "Transaction confirmed."}, status=200)
+        return Response({"detail": "Reserva confirmada."}, status=200)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
@@ -558,7 +601,7 @@ class TransactionViewSet(
 
         else:
             return Response(
-                {"detail": "Not authorized."},
+                {"detail": "Não tem permissão."},
                 status=403
             )
 
@@ -566,45 +609,40 @@ class TransactionViewSet(
             return Response(
                 {
                     "detail": (
-                        "Buyer can only cancel transactions in RESERVED status."
+                        "Só pode cancelar enquanto a reserva estiver pendente."
                         if is_buyer
-                        else "Transaction cannot be cancelled in its current state."
+                        else "Esta transação já não pode ser cancelada."
                     )
                 },
                 status=400
             )
 
-        with db_transaction.atomic():
-            # Devolver stock se a transação tiver reservado quantidade
-            if transaction.total_base_quantity:
-                transaction.product.stock_quantity += transaction.total_base_quantity
-                transaction.product.save(
-                    update_fields=['stock_quantity']
-                )
+        # Bloqueia a linha e volta a verificar o estado: antes, dois pedidos
+        # de cancelar ao mesmo tempo devolviam o stock duas vezes.
+        allowed = {'RESERVED'} if is_buyer else None
+        updated = release_reservation(transaction.pk, allowed_from=allowed)
+        if updated is None:
+            return Response({"detail": "Esta transação já não pode ser cancelada."}, status=400)
 
-            transaction.status = 'CANCELLED'
-            transaction.save(update_fields=['status'])
+        maybe_close_chat(updated)
 
-        maybe_close_chat(transaction)
-
-        return Response(
-            {"detail": "Transaction cancelled."},
-            status=200
-        )
+        return Response({"detail": "Transação cancelada."}, status=200)
 
     @action(detail=True, methods=['post'])
     def conclude(self, request, pk=None):
         transaction = self.get_object()
         if transaction.seller != request.user:
-            return Response({"detail": "Only the seller can conclude a transaction."}, status=403)
-        
-        if transaction.status != 'AWAITING_PAYMENT':
+            return Response({"detail": "Só o vendedor pode concluir a transação."}, status=403)
+
+        # PAID também conclui: antes a transação paga ficava presa, apesar de a
+        # notificação dizer "Pode agora concluir".
+        if transaction.status not in ('AWAITING_PAYMENT', 'PAID'):
             return Response(
-                {"detail": "Only transactions awaiting payment can be completed."},
+                {"detail": "Só se pode concluir uma reserva confirmada ou paga."},
                 status=400
             )
 
         transaction.status = 'COMPLETED'
         transaction.save()
         maybe_close_chat(transaction)
-        return Response({"detail": "Transaction completed."})
+        return Response({"detail": "Transação concluída."})

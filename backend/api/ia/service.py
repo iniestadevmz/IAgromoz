@@ -1,6 +1,9 @@
 from .providers import generate_response_google
 
 
+HISTORY_LIMIT = 10
+
+
 def processar_chat(message, user=None, session=None, location=None):
     context = (
         "You are an assistant specialized in agriculture in Mozambique. "
@@ -18,7 +21,10 @@ def processar_chat(message, user=None, session=None, location=None):
         )
 
     if session:
-        for msg in session.messages.order_by("timestamp"):
+        # Só as últimas mensagens: o histórico inteiro fazia o custo crescer
+        # a cada pergunta.
+        recent = list(session.messages.order_by("-timestamp")[:HISTORY_LIMIT])
+        for msg in reversed(recent):
             role = "Bot" if msg.is_bot else "User"
             context += f"\n{role}: {msg.message}"
 
