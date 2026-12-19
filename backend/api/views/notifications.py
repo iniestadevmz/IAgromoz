@@ -24,7 +24,7 @@ class NotificationMarkReadView(APIView):
         try:
             notification = Notification.objects.get(pk=pk, recipient=request.user)
         except Notification.DoesNotExist:
-            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Não encontrado."}, status=status.HTTP_404_NOT_FOUND)
         notification.is_read = True
         notification.save()
-        return Response({"detail": "Notification marked as read."})
+        return Response({"detail": "Notificação marcada como lida."})

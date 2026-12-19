@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
@@ -91,13 +92,16 @@ urlpatterns = [
     # Seller / Producer dashboard
     path('seller-dashboard/', SellerDashboardView.as_view(), name='seller_dashboard'),
 
-    # Payments
-    path('payments/', PaymentListView.as_view(), name='payment_list'),
-    path('payments/initiate/', InitiatePaymentView.as_view(), name='payment_initiate'),
-    path('payments/webhook/', PaymentWebhookView.as_view(), name='payment_webhook'),
-    path('payments/<uuid:reference>/', PaymentDetailView.as_view(), name='payment_detail'),
-    path('payments/<uuid:reference>/verify/', VerifyPaymentView.as_view(), name='payment_verify'),
 ]
+
+if settings.PAYMENTS_ENABLED:
+    urlpatterns += [
+        path('payments/', PaymentListView.as_view(), name='payment_list'),
+        path('payments/initiate/', InitiatePaymentView.as_view(), name='payment_initiate'),
+        path('payments/webhook/', PaymentWebhookView.as_view(), name='payment_webhook'),
+        path('payments/<uuid:reference>/', PaymentDetailView.as_view(), name='payment_detail'),
+        path('payments/<uuid:reference>/verify/', VerifyPaymentView.as_view(), name='payment_verify'),
+    ]
 
 urlpatterns += router.urls
 urlpatterns += admin_router.urls

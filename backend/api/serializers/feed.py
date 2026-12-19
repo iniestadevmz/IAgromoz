@@ -2,20 +2,9 @@ from rest_framework import serializers
 from api.models.feed import Post, PostPhoto, PostProduct, Comment
 from api.models.location import District
 
-ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
-MAX_IMAGE_SIZE_MB = 5
-
-
-def validate_image_file(image):
-    if hasattr(image, 'content_type') and image.content_type not in ALLOWED_IMAGE_TYPES:
-        raise serializers.ValidationError(
-            f"Tipo de ficheiro não suportado. Use: {', '.join(ALLOWED_IMAGE_TYPES)}"
-        )
-    if image.size > MAX_IMAGE_SIZE_MB * 1024 * 1024:
-        raise serializers.ValidationError(
-            f"A imagem não pode exceder {MAX_IMAGE_SIZE_MB}MB."
-        )
-    return image
+# Uma só validação de imagens para o feed e o mercado (verifica o conteúdo real).
+from api.serializers.marketplace import validate_image_file  # noqa: E402
+from .validators import clean_text
 
 
 class PostPhotoSerializer(serializers.ModelSerializer):
@@ -68,7 +57,7 @@ def build_comment_tree(comments):
 
 class CommentSerializer(serializers.ModelSerializer):
     replies = serializers.SerializerMethodField()
-    full_name = serializers.CharField(source='author.get_full_name', read_only=True)
+    full_name = serializers.CharField(source='author.get_public_name', read_only=True)
 
     class Meta:
         model = Comment
@@ -78,6 +67,17 @@ class CommentSerializer(serializers.ModelSerializer):
     def get_replies(self, obj):
         return CommentSerializer(getattr(obj, 'replies_list', []), many=True, context=self.context).data
 
+    def validate_message(self, value):
+        return clean_text(value, 'O comentário', max_len=1000)
+
+    def validate(self, data):
+        # Uma resposta tem de pertencer à mesma publicação que o comentário pai.
+        parent = data.get('parent')
+        post = data.get('post') or getattr(self.instance, 'post', None)
+        if parent and post and parent.post_id != post.id:
+            raise serializers.ValidationError({'parent': 'O comentário respondido é de outra publicação.'})
+        return data
+
     def create(self, validated_data):
         validated_data['author'] = self.context['request'].user
         return super().create(validated_data)
@@ -85,7 +85,7 @@ class CommentSerializer(serializers.ModelSerializer):
 
 class PostSerializer(serializers.ModelSerializer):
     comments = serializers.SerializerMethodField(read_only=True)
-    full_name = serializers.CharField(source='author.get_full_name', read_only=True)
+    full_name = serializers.CharField(source='author.get_public_name', read_only=True)
     total_likes = serializers.SerializerMethodField()
     liked = serializers.SerializerMethodField()
     photos = PostPhotoSerializer(many=True, read_only=True)
@@ -106,6 +106,12 @@ class PostSerializer(serializers.ModelSerializer):
             'comments', 'total_likes', 'liked',
         ]
         read_only_fields = ['author', 'photos', 'province', 'district_name', 'linked_products']
+
+    def validate_title(self, value):
+        return clean_text(value, 'O título', min_len=3, max_len=200)
+
+    def validate_content(self, value):
+        return clean_text(value, 'O texto', max_len=5000, required=False) or value
 
     def get_province(self, obj):
         if obj.district:

@@ -175,11 +175,14 @@ class PaymentGatewayFactory:
         mode = getattr(settings, 'PAYMENT_MODE', 'MOCK').upper()
 
         if mode == 'MOCK':
+            if not settings.DEBUG:
+                # Em produção o MOCK aprova pagamentos sem dinheiro.
+                raise NotImplementedError("PAYMENT_MODE=MOCK não é permitido com DEBUG=False.")
             return MockPaymentGateway()
 
         # Modo LIVE — escolhe pelo provider do payment
         if payment is None:
-            return MockPaymentGateway()
+            raise NotImplementedError("Modo LIVE precisa do provider do pagamento.")
 
         provider = getattr(payment, 'provider', 'MOCK')
 
@@ -193,5 +196,5 @@ class PaymentGatewayFactory:
             # return EMolaGateway()
             raise NotImplementedError(f"Gateway para '{provider}' ainda não implementado.")
 
-        # fallback seguro
-        return MockPaymentGateway()
+        # Provider desconhecido em LIVE: recusar (antes caía no MOCK).
+        raise NotImplementedError(f"Provider de pagamento desconhecido: '{provider}'.")
