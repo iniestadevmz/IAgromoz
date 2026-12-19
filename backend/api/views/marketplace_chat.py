@@ -67,9 +67,11 @@ class MarketplaceChatViewSet(
                 {"detail": "Este chat está encerrado. Não é possível enviar mensagens."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        content = request.data.get('content', '').strip()
+        content = str(request.data.get('content') or '').strip()
         if not content:
             return Response({"detail": "O conteúdo da mensagem não pode ser vazio."}, status=400)
+        if len(content) > 2000:
+            return Response({"detail": "A mensagem não pode ter mais de 2000 caracteres."}, status=400)
 
         msg = MarketplaceMessage.objects.create(
             chat=chat,
@@ -116,3 +118,8 @@ class ReservationChatView(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
         obj = self.get_object()
         serializer = self.get_serializer(obj, context={'request': request})
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'], url_path='chat')
+    def chat(self, request, pk=None):
+        """GET /marketplace/reservations/{id}/chat/ — a rota que o frontend usa."""
+        return self.retrieve(request, pk=pk)

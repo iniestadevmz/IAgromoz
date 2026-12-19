@@ -39,7 +39,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             User = get_user_model()
 
             if response.status_code == 200:
-                user = User.objects.filter(email=email).first()
+                user = User.objects.filter(email__iexact=email).first()
                 # Login bem-sucedido — limpar bloqueio
                 if email:
                     clear_lockout(email)
