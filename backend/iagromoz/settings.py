@@ -31,12 +31,18 @@ GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
 AI_PROVIDER = config('AI_PROVIDER', default='claude')
 AI_FALLBACK = config('AI_FALLBACK', default=True, cast=bool)
 ANTHROPIC_API_KEY = config('ANTHROPIC_API_KEY', default='')
-CLAUDE_MODEL = config('CLAUDE_MODEL', default='claude-haiku-5-5')
+CLAUDE_MODEL = config('AI_CLAUDE_MODEL', default='claude-haiku-5-5')
 # low = pensa pouco nas perguntas simples (mais barato e mais rápido).
-CLAUDE_EFFORT = config('CLAUDE_EFFORT', default='low')
-CLAUDE_TIMEOUT = config('CLAUDE_TIMEOUT', default=30.0, cast=float)
-CLAUDE_CHAT_MAX_TOKENS = config('CLAUDE_CHAT_MAX_TOKENS', default=2048, cast=int)
-CLAUDE_DIAGNOSIS_MAX_TOKENS = config('CLAUDE_DIAGNOSIS_MAX_TOKENS', default=2048, cast=int)
+# As variáveis de ambiente têm o prefixo AI_ para não colidir com outras
+# ferramentas que usam CLAUDE_* (ex.: o Claude Code define CLAUDE_EFFORT).
+CLAUDE_EFFORT = config('AI_CLAUDE_EFFORT', default='low')
+CLAUDE_TIMEOUT = config('AI_CLAUDE_TIMEOUT', default=30.0, cast=float)
+CLAUDE_CHAT_MAX_TOKENS = config('AI_CLAUDE_CHAT_MAX_TOKENS', default=2048, cast=int)
+CLAUDE_DIAGNOSIS_MAX_TOKENS = config('AI_CLAUDE_DIAGNOSIS_MAX_TOKENS', default=2048, cast=int)
+# Previsão do tempo (api/ia/weather.py, MET Norway). Os termos obrigam a
+# identificar a app com um contacto, ex.: "IAgroMoz/1.0 contacto@dominio".
+# Vazio = a IA responde sem dados do tempo.
+METNO_USER_AGENT = config('METNO_USER_AGENT', default='')
 # Preços em dólares por milhão de tokens, para o custo no painel de
 # administração. Atualizar quando os preços mudarem. Um modelo sem preço aqui
 # aparece só com os tokens.

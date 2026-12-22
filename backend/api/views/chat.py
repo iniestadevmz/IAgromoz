@@ -7,7 +7,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from api.models.chat import ChatSession, ChatMessage
 from api.serializers.chat import ChatSessionSerializer, ChatMessageSerializer, ChatSessionTitleSerializer
 from api.throttles import chat_ai_rate_limit
-from api.ia import diagnosis, gateway
+from api.ia import diagnosis, gateway, weather
 from api.serializers.marketplace import validate_image_file
 
 DEFAULT_TITLE = "Nova conversa"
@@ -94,7 +94,15 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
 
             # A resposta é pedida antes de gravar a pergunta: assim o histórico
             # enviado à IA não leva a pergunta atual duas vezes.
-            result = gateway.answer_chat(request.user, session, user_message)
+            # Localização do telemóvel (só se a pessoa autorizou). Não é gravada:
+            # serve só para a previsão do tempo desta pergunta.
+            location = None
+            if request.data.get("lat") not in (None, "") and request.data.get("lon") not in (None, ""):
+                try:
+                    location = weather.round_coords(request.data["lat"], request.data["lon"])
+                except (TypeError, ValueError):
+                    location = None
+            result = gateway.answer_chat(request.user, session, user_message, location=location)
             if not result.ok:
                 # Falha da IA: nada é gravado e não conta para o limite.
                 return Response(

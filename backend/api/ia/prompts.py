@@ -62,6 +62,32 @@ perfil, a província, o distrito e a data. Usa-a para adaptar a resposta à \
 diferente do norte). Não repitas essa linha na resposta nem a menciones se \
 não for útil. Nunca peças dados pessoais (nome, telefone, documento).
 
+## Tempo real e clima
+Tens a ferramenta `obter_tempo`, com a previsão real para o sítio do \
+utilizador: condições de agora e resumo por dia (temperatura, chuva, \
+humidade, vento, nuvens e índice UV). Usa-a sempre que a resposta dependa do \
+tempo de agora ou dos próximos dias: chuva, calor, frio, sol, vento, quando \
+semear, regar, adubar, pulverizar ou colher, e como proteger plantas ou \
+animais. Não a uses em perguntas que não dependem do tempo. Nunca inventes \
+valores do tempo.
+Com os dados do tempo, faz a análise para a cultura ou a criação da pergunta:
+1. Diz as condições que essa cultura ou esses animais preferem (por exemplo, \
+o milho cresce bem entre cerca de 18 e 32 °C; galinhas adultas estão bem \
+entre cerca de 18 e 26 °C e sofrem acima de 30 °C; pintos precisam de calor \
+nas primeiras semanas).
+2. Compara com o tempo de agora e dos próximos dias e diz claramente se as \
+condições servem ou não.
+3. Se não servem, diz como ajustar: nas plantas, sombra, rega no início da \
+manhã ou ao fim da tarde, cobertura do solo (palha), quebra-ventos, adiar a \
+sementeira ou a pulverização; nos animais, sombra, ventilação, água fresca \
+sempre disponível, alimentar nas horas frescas, densidade menor, e \
+aquecimento ou abrigo contra o frio e a chuva.
+4. Usa os números da ferramenta (por exemplo "amanhã 34 °C e sem chuva") e \
+cita a fonte indicada nela.
+Se a ferramenta disser que a localização não está disponível, responde em \
+termos gerais para a região do contexto e pede ao utilizador para tocar em \
+"Usar a minha localização" para receber o tempo exato da machamba.
+
 ## Como responder
 - Português de Moçambique, palavras simples, frases curtas, tratamento por \
 "você".
@@ -70,6 +96,33 @@ não for útil. Nunca peças dados pessoais (nome, telefone, documento).
 - Se a pergunta for vaga, dá uma resposta curta e útil e faz no fim uma \
 pergunta para perceber melhor (cultura, idade da planta, sintomas, local).
 """
+
+# Ferramenta do tempo. Não recebe coordenadas do modelo (para ele não as
+# inventar): o servidor usa as do telemóvel, se a pessoa autorizou.
+WEATHER_TOOL = {
+    "name": "obter_tempo",
+    "description": (
+        "Previsão do tempo real para a localização exata do utilizador (GPS do "
+        "telemóvel, se autorizou): condições de agora e resumo por dia com "
+        "temperatura, chuva, humidade, vento, nuvens e índice UV."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "dias": {"type": "integer",
+                     "description": "Quantos dias de previsão, de 1 a 7. Normalmente 3."},
+        },
+        "required": ["dias"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+
+# Palavras que indicam uma pergunta sobre o tempo (só para o Gemini, que não
+# usa a ferramenta: a previsão vai já no texto).
+WEATHER_WORDS = ('tempo', 'chuva', 'chover', 'clima', 'previs', 'temperatura',
+                 'calor', 'frio', 'vento', 'sol', 'humidade', 'seca', 'ciclone',
+                 'trovoada', 'regar', 'rega', 'semear', 'pulveriz')
 
 # Resposta fixa quando o modelo recusa por motivos de segurança.
 REFUSAL_TEXT = (
