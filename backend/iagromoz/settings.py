@@ -31,16 +31,32 @@ GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
 AUDIT_ENABLED = os.getenv("AUDIT_ENABLED", "true").lower() == "true"
 if len(sys.argv) > 1 and sys.argv[1] in ["migrate", "makemigrations", "test"]:
     AUDIT_ENABLED = False
+# O pytest (usado no CI) cria a base de testes com migrate, como o "manage.py test".
+if "pytest" in sys.modules:
+    AUDIT_ENABLED = False
 
 # ---------------------------------------------------------------------------
 # Cache — usar memória local em dev, Redis em prod
 # ---------------------------------------------------------------------------
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'iagromoz-cache',
+# Em produção, REDIS_URL é obrigatório: com a cache em memória cada processo do
+# gunicorn tem os seus próprios contadores (rate limit, bloqueio de login,
+# limites da IA), que se apagam em cada reinício.
+REDIS_URL = config('REDIS_URL', default='')
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'KEY_PREFIX': 'iagromoz',
+        }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'iagromoz-cache',
+        }
+    }
 
 # Bloqueio de conta após N tentativas de login falhadas
 ACCOUNT_LOCKOUT_MAX_ATTEMPTS = 5
@@ -57,6 +73,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('DJANGO_SECRET_KEY')
 # Omissão False: se a variável faltar no servidor, não expomos páginas de erro.
 DEBUG = config('DEBUG', default=False, cast=bool)
+
+# ---------------------------------------------------------------------------
+# Proxy à frente da app (Nginx, load balancer, Render, Railway...)
+# ---------------------------------------------------------------------------
+# Quantos proxies de confiança há entre a Internet e o Django. 0 = nenhum: o IP
+# do cliente é REMOTE_ADDR e os cabeçalhos X-Forwarded-* são ignorados (qualquer
+# pessoa os pode falsificar). Com 1 proxy, o IP certo é o último do
+# X-Forwarded-For, que é o que esse proxy acrescentou.
+TRUSTED_PROXY_COUNT = config('TRUSTED_PROXY_COUNT', default=0, cast=int)
+if TRUSTED_PROXY_COUNT > 0:
+    # O proxy termina o HTTPS: sem isto, SECURE_SSL_REDIRECT entra em ciclo.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# O rate limit (django-ratelimit) usa a mesma função que os logs e a auditoria.
+RATELIMIT_IP_META_KEY = 'api.middleware.get_client_ip'
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
@@ -286,6 +316,8 @@ MOCK_PAYMENT_RESULT = os.getenv('MOCK_PAYMENT_RESULT', None)
 if not DEBUG:
     # Redirecionar todo o tráfego HTTP para HTTPS
     SECURE_SSL_REDIRECT = True
+    # O balanceador de carga verifica a saúde por HTTP interno.
+    SECURE_REDIRECT_EXEMPT = [r'^health/$']
 
     # Proteger os cookies para só passarem por HTTPS
     SESSION_COOKIE_SECURE = True
@@ -303,6 +335,36 @@ if not DEBUG:
     SECURE_BROWSER_XSS_FILTER = True
     # Impede que a aplicação seja carregada num iframe (clickjacking)
     X_FRAME_OPTIONS = 'DENY'
+
+# ---------------------------------------------------------------------------
+# Tarefas em segundo plano (Celery + Redis)
+# ---------------------------------------------------------------------------
+# Sem REDIS_URL (desenvolvimento) as tarefas correm logo, no próprio processo.
+CELERY_BROKER_URL = REDIS_URL or 'memory://'
+CELERY_RESULT_BACKEND = None
+CELERY_TASK_ALWAYS_EAGER = not REDIS_URL
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BEAT_SCHEDULE = {
+    # Reservas por confirmar há mais de RESERVATION_TTL_HOURS devolvem o stock.
+    'expirar-reservas': {'task': 'api.tasks.expire_reservations', 'schedule': 15 * 60},
+    # Registos de auditoria antigos (uma vez por dia).
+    'limpar-auditoria': {'task': 'api.tasks.cleanup_audit', 'schedule': 24 * 60 * 60},
+}
+
+# ---------------------------------------------------------------------------
+# Monitorização de erros (Sentry) — só liga com SENTRY_DSN
+# ---------------------------------------------------------------------------
+SENTRY_DSN = config('SENTRY_DSN', default='')
+if SENTRY_DSN:
+    import sentry_sdk
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=config('SENTRY_ENVIRONMENT', default='production' if not DEBUG else 'development'),
+        traces_sample_rate=config('SENTRY_TRACES_SAMPLE_RATE', default=0.0, cast=float),
+        send_default_pii=False,   # sem emails, IPs nem cookies no Sentry
+    )
 
 # ---------------------------------------------------------------------------
 # Logging — configuração completa em iagromoz/logging_config.py

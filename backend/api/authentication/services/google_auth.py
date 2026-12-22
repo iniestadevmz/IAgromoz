@@ -147,12 +147,8 @@ class GoogleAuthService:
 
     @staticmethod
     def _get_ip(request) -> str:
-        if not request:
-            return ''
-        x_forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded:
-            return x_forwarded.split(',')[-1].strip()
-        return request.META.get('REMOTE_ADDR', '')
+        from api.middleware import get_client_ip
+        return get_client_ip(request) or ''
 
 
 def _revoke_sessions(user):

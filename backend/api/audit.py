@@ -72,12 +72,8 @@ class AuditSource:
 
 
 def _get_ip(request):
-    if request is None:
-        return None
-    x_forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
-    if x_forwarded:
-        return x_forwarded.split(',')[0].strip()
-    return request.META.get('REMOTE_ADDR')
+    from api.middleware import get_client_ip
+    return get_client_ip(request)
 
 
 def _get_user_agent(request):

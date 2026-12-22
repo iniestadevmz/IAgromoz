@@ -1,0 +1,4 @@
+# Só para desenvolvimento e CI:  pip install -r requirements.txt -r requirements-dev.txt
+pytest==8.4.2
+pytest-django==4.14.0
+hypothesis==6.177.3
