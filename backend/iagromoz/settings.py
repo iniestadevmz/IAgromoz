@@ -25,6 +25,25 @@ load_dotenv()
 GOOGLE_API_KEY = os.getenv('GOOGLE_API_KEY')
 GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
 
+# ─── IA do Chat (ver api/ia/gateway.py) ───────────────────────────────────────
+# Fornecedor principal: 'claude' ou 'gemini'. O outro serve de reserva quando
+# o principal falha ou não tem chave (desligar com AI_FALLBACK=False).
+AI_PROVIDER = config('AI_PROVIDER', default='claude')
+AI_FALLBACK = config('AI_FALLBACK', default=True, cast=bool)
+ANTHROPIC_API_KEY = config('ANTHROPIC_API_KEY', default='')
+CLAUDE_MODEL = config('CLAUDE_MODEL', default='claude-haiku-5-5')
+# low = pensa pouco nas perguntas simples (mais barato e mais rápido).
+CLAUDE_EFFORT = config('CLAUDE_EFFORT', default='low')
+CLAUDE_TIMEOUT = config('CLAUDE_TIMEOUT', default=30.0, cast=float)
+CLAUDE_CHAT_MAX_TOKENS = config('CLAUDE_CHAT_MAX_TOKENS', default=2048, cast=int)
+CLAUDE_DIAGNOSIS_MAX_TOKENS = config('CLAUDE_DIAGNOSIS_MAX_TOKENS', default=2048, cast=int)
+# Preços em dólares por milhão de tokens, para o custo no painel de
+# administração. Atualizar quando os preços mudarem. Um modelo sem preço aqui
+# aparece só com os tokens.
+AI_PRICES = {
+    'claude-haiku-5-5': {'input': 0.10, 'output': 0.50, 'cache_read': 0.01, 'cache_write': 0.125},
+}
+
 
 
 
@@ -307,6 +326,13 @@ PHOTO_DIAGNOSIS_LIMITS = {
 }
 # O período começa no primeiro diagnóstico e dura estas horas (cabem 3 por dia).
 PHOTO_DIAGNOSIS_PERIOD_HOURS = 10
+# Perguntas de texto ao Chat IA, no mesmo período de 10 h e por dia.
+CHAT_TEXT_LIMITS = {
+    'NORMAL':   {'per_period': 15, 'per_day': 30},
+    'PRODUCER': {'per_period': 40, 'per_day': 100},
+    'SELLER':   {'per_period': 25, 'per_day': 60},
+    'ADMIN':    None,   # sem limite
+}
 
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)

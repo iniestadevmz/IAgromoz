@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Avg, Sum, Q, Exists, OuterRef
+from django.db.models import Count, Avg, Sum, Q, Exists, OuterRef, F, Value
 from django.db.models.functions import  TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 from datetime import timedelta, date
@@ -444,3 +444,84 @@ class AdminTransactionManagementViewSet(viewsets.ViewSet):
         except Transaction.DoesNotExist:
             return Response({"detail": "Transação não encontrada."}, status=404)
         return Response(TransactionSerializer(tx).data)
+
+
+# ─── Custo da IA ──────────────────────────────────────────────────────────────
+
+_TOKEN_FIELDS = ('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens')
+
+
+def _ai_cost(row, model):
+    """Custo em dólares de uma linha com somas de tokens; None se o modelo não
+    tem preço em settings.AI_PRICES."""
+    from django.conf import settings
+    price = getattr(settings, 'AI_PRICES', {}).get(model)
+    if not price:
+        return None
+    return (row['input_tokens'] * price['input'] + row['output_tokens'] * price['output']
+            + row['cache_read_tokens'] * price['cache_read']
+            + row['cache_write_tokens'] * price['cache_write']) / 1_000_000
+
+
+def _ai_group(qs, *keys):
+    """Agrupa por `keys` (+ modelo, por causa do preço) e soma tokens e custo."""
+    sums = {f: Sum(f) for f in _TOKEN_FIELDS}
+    out = {}
+    for row in qs.values(*keys, 'model').annotate(answers=Count('id'), **sums):
+        key = tuple(row[k] for k in keys)
+        acc = out.setdefault(key, {**{k: row[k] for k in keys}, 'answers': 0,
+                                   **{f: 0 for f in _TOKEN_FIELDS},
+                                   'cost_usd': 0.0, 'cost_complete': True})
+        acc['answers'] += row['answers']
+        for f in _TOKEN_FIELDS:
+            acc[f] += row[f] or 0
+        cost = _ai_cost({f: row[f] or 0 for f in _TOKEN_FIELDS}, row['model'])
+        if cost is None:
+            acc['cost_complete'] = False
+        else:
+            acc['cost_usd'] += cost
+    for acc in out.values():
+        acc['cost_usd'] = round(acc['cost_usd'], 4)
+    return list(out.values())
+
+
+class AdminAIUsageView(APIView):
+    """
+    GET /admin-dashboard/ai-usage/?days=30
+    Respostas da IA (Chat IA e diagnóstico por foto) e o seu custo:
+    total, por dia, por perfil, por fornecedor/modelo e os 10 utilizadores
+    que mais gastam. cost_complete=False quando há respostas de um modelo
+    sem preço em settings.AI_PRICES (aí só os tokens contam).
+    """
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        from api.models.chat import ChatMessage
+        try:
+            days = min(max(int(request.query_params.get('days', 30)), 1), 365)
+        except ValueError:
+            days = 30
+        since = timezone.now() - timedelta(days=days)
+        qs = ChatMessage.objects.filter(is_bot=True, timestamp__gte=since).exclude(provider='')
+
+        total = _ai_group(qs.annotate(all=Value(1)), 'all')
+        total = total[0] if total else {'answers': 0, **{f: 0 for f in _TOKEN_FIELDS},
+                                        'cost_usd': 0.0, 'cost_complete': True}
+        total.pop('all', None)
+
+        by_day = _ai_group(qs.annotate(day=TruncDate('timestamp')), 'day')
+        by_day.sort(key=lambda r: r['day'])
+        by_role = _ai_group(qs.annotate(role=F('user__role')), 'role')
+        by_provider = _ai_group(qs, 'provider', 'model')
+        top = _ai_group(qs.annotate(user_email=F('user__email'), role=F('user__role')),
+                        'user_id', 'user_email', 'role')
+        top.sort(key=lambda r: (r['cost_usd'], r['output_tokens']), reverse=True)
+
+        return Response({
+            'days': days,
+            'total': total,
+            'by_day': [{**r, 'day': r['day'].isoformat()} for r in by_day],
+            'by_role': sorted(by_role, key=lambda r: r['cost_usd'], reverse=True),
+            'by_provider': by_provider,
+            'top_users': top[:10],
+        })

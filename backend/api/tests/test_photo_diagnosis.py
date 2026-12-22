@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
 
 from api.ia import diagnosis
+from api.ia.result import AIResult
 from api.models.users import User
 from api.models.chat import ChatMessage, ChatSession
 
@@ -25,7 +26,12 @@ LIMITS = {
     'ADMIN':    None,
 }
 URL = '/api/chat/diagnose/'
-GEMINI = 'api.views.chat.generate_diagnosis_google'
+GEMINI = 'api.views.chat.gateway.diagnose'
+
+
+def ai(text, ok=True):
+    return AIResult(text=text, ok=ok, provider='claude', model='claude-haiku-5-5',
+                    input_tokens=1200, output_tokens=300)
 MAPUTO = ZoneInfo('Africa/Maputo')
 _shade = count(0, 9)
 
@@ -126,7 +132,7 @@ class PhotoDiagnosisApiTests(APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(URL).status_code, 401)
 
-    @patch(GEMINI, return_value=('**O que vejo:** folha de milho', True))
+    @patch(GEMINI, return_value=ai('**O que vejo:** folha de milho', ok=True))
     def test_diagnosis_is_saved_as_conversation(self, gemini):
         r = self.post(note='Manchas amarelas nas folhas')
         self.assertEqual(r.status_code, 201, r.data)
@@ -136,14 +142,14 @@ class PhotoDiagnosisApiTests(APITestCase):
         self.assertIn('folha de milho', bot_msg['message'])
         self.assertEqual(r.data['quota']['remaining'], 2)
         self.assertEqual(r.data['quota']['period']['used'], 1)
-        prompt, data, mime = gemini.call_args.args
-        self.assertIn('Manchas amarelas', prompt)
+        _user, note, data, mime = gemini.call_args.args
+        self.assertIn('Manchas amarelas', note)
         self.assertEqual(mime, 'image/jpeg')
         from PIL import Image
         self.assertLessEqual(max(Image.open(BytesIO(data)).size), diagnosis.MAX_SIDE)
         self.assertEqual(ChatSession.objects.get(user=self.user).title, 'Manchas amarelas nas folhas')
 
-    @patch(GEMINI, return_value=('ok', True))
+    @patch(GEMINI, return_value=ai('ok', ok=True))
     def test_period_limit_returns_429_with_when(self, _):
         for _ in range(3):
             self.assertEqual(self.post().status_code, 201)
@@ -152,7 +158,7 @@ class PhotoDiagnosisApiTests(APITestCase):
         self.assertIn('Pode voltar a enviar fotos', r.data['error'])
         self.assertTrue(r.data['quota']['available_at'])
 
-    @patch(GEMINI, return_value=('ok', True))
+    @patch(GEMINI, return_value=ai('ok', ok=True))
     def test_same_photo_again_is_not_sent_nor_counted(self, gemini):
         img = photo(color=(30, 120, 30))
         self.assertEqual(self.post(image=img).status_code, 201)
@@ -164,7 +170,7 @@ class PhotoDiagnosisApiTests(APITestCase):
         self.assertEqual(gemini.call_count, 1)
         self.assertEqual(self.client.get(URL).data['remaining'], 2)
 
-    @patch(GEMINI, return_value=('ok', True))
+    @patch(GEMINI, return_value=ai('ok', ok=True))
     def test_unusable_photos_never_reach_gemini(self, gemini):
         dark = self.post(image=photo(color=(5, 5, 5)))
         self.assertEqual(dark.status_code, 400)
@@ -179,20 +185,20 @@ class PhotoDiagnosisApiTests(APITestCase):
         self.assertEqual(self.post(note='x' * 501).status_code, 400)
         gemini.assert_not_called()
 
-    @patch(GEMINI, return_value=('', False))
+    @patch(GEMINI, return_value=ai('', ok=False))
     def test_gemini_failure_is_not_saved_nor_counted(self, _):
         self.assertEqual(self.post().status_code, 502)
         self.assertEqual(ChatMessage.objects.count(), 0)
         self.assertEqual(self.client.get(URL).data['remaining'], 3)
 
-    @patch(GEMINI, return_value=('ok', True))
+    @patch(GEMINI, return_value=ai('ok', ok=True))
     def test_admin_has_no_limit(self, _):
         self.client.force_authenticate(user('a@t.test', 'ADMIN'))
         for _ in range(4):
             self.assertEqual(self.post().status_code, 201)
         self.assertTrue(self.client.get(URL).data['unlimited'])
 
-    @patch(GEMINI, return_value=('ok', True))
+    @patch(GEMINI, return_value=ai('ok', ok=True))
     def test_sessions(self, _):
         other = user('o@t.test', 'NORMAL')
         s = ChatSession.objects.create(user=other, title='dele')

@@ -186,21 +186,24 @@ class ReservationChatTests(P0Base):
 
 class ChatAITests(P0Base):
     def test_anonymous_cannot_use_ai(self):
-        with patch('api.views.chat.processar_chat') as ai:
+        with patch('api.views.chat.gateway.answer_chat') as ai:
             r = self.client.post('/api/chat/messages/', {'message': 'Como plantar milho?'})
         self.assertEqual(r.status_code, 401)
         ai.assert_not_called()
 
     def test_message_too_long_rejected(self):
         self.login(self.attacker)
-        with patch('api.views.chat.processar_chat') as ai:
+        with patch('api.views.chat.gateway.answer_chat') as ai:
             r = self.client.post('/api/chat/messages/', {'message': 'a' * 2001})
         self.assertEqual(r.status_code, 400)
         ai.assert_not_called()
 
+    @override_settings(AI_PROVIDER='gemini', AI_FALLBACK=False, GOOGLE_API_KEY='x')
     def test_question_not_sent_twice(self):
+        from api.ia.result import AIResult
         self.login(self.attacker)
-        with patch('api.ia.service.generate_response_google', return_value='Resposta') as gen:
+        with patch('api.ia.providers.chat_gemini',
+                   return_value=AIResult('Resposta', True, 'gemini', 'g')) as gen:
             r = self.client.post('/api/chat/messages/', {'message': 'PERGUNTA-UNICA'})
         self.assertEqual(r.status_code, 201)
         prompt = gen.call_args[0][0]

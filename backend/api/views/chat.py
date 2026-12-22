@@ -6,14 +6,12 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from api.models.chat import ChatSession, ChatMessage
 from api.serializers.chat import ChatSessionSerializer, ChatMessageSerializer, ChatSessionTitleSerializer
-from api.ia.service import processar_chat
 from api.throttles import chat_ai_rate_limit
-from api.ia import diagnosis
-from api.ia.providers import generate_diagnosis_google
+from api.ia import diagnosis, gateway
 from api.serializers.marketplace import validate_image_file
 
 DEFAULT_TITLE = "Nova conversa"
-# Cada pergunta custa uma chamada ao Gemini: limitar o tamanho evita abusos.
+# Cada pergunta custa uma chamada à IA: limitar o tamanho evita abusos.
 MAX_MESSAGE_LENGTH = 2000
 
 
@@ -74,6 +72,11 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        q = diagnosis.quota(request.user, kind='text')
+        if q['remaining'] == 0:
+            return Response({"error": diagnosis.limit_message(q, kind='text'), "quota": q},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+
         if request.user.is_authenticated:
             if not session_id:
                 words = str(user_message).strip().split()[:6]
@@ -90,16 +93,35 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
                     session.save(update_fields=['title'])
 
             # A resposta é pedida antes de gravar a pergunta: assim o histórico
-            # enviado ao Gemini não leva a pergunta atual duas vezes.
-            bot_response = processar_chat(user_message, user=session.user, session=session)
+            # enviado à IA não leva a pergunta atual duas vezes.
+            result = gateway.answer_chat(request.user, session, user_message)
+            if not result.ok:
+                # Falha da IA: nada é gravado e não conta para o limite.
+                return Response(
+                    {"error": "Não foi possível obter resposta agora. Tente novamente daqui a pouco."},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
             msg_user = ChatMessage.objects.create(
                 session=session, message=user_message, is_bot=False, user=request.user
             )
             msg_bot = ChatMessage.objects.create(
-                session=session, message=bot_response, is_bot=True, user=session.user
+                session=session, message=result.text, is_bot=True, user=session.user,
+                **result.usage_fields(),
             )
             serializer = self.get_serializer([msg_user, msg_bot], many=True)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ChatQuotaView(APIView):
+    """GET /api/chat/quota/ -> {"text": limites das perguntas, "photo": limites
+    das fotos}, no mesmo formato de /api/chat/diagnose/."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({
+            "text": diagnosis.quota(request.user, kind='text'),
+            "photo": diagnosis.quota(request.user),
+        })
 
 
 class PhotoDiagnosisView(APIView):
@@ -165,9 +187,9 @@ class PhotoDiagnosisView(APIView):
                 "quota": q,
             }, status=status.HTTP_200_OK)
 
-        text, ok = generate_diagnosis_google(diagnosis.build_prompt(note), data, 'image/jpeg')
-        if not ok:
-            # Falha do Gemini: nada é gravado e não conta para o limite.
+        result = gateway.diagnose(request.user, note, data, 'image/jpeg')
+        if not result.ok:
+            # Falha da IA: nada é gravado e não conta para o limite.
             return Response(
                 {"error": "Não foi possível analisar a foto agora. Tente novamente daqui a pouco."},
                 status=status.HTTP_502_BAD_GATEWAY,
@@ -184,7 +206,8 @@ class PhotoDiagnosisView(APIView):
             is_bot=False, user=request.user, image=stored, image_hash=image_hash,
         )
         msg_bot = ChatMessage.objects.create(
-            session=session, message=text, is_bot=True, user=request.user,
+            session=session, message=result.text, is_bot=True, user=request.user,
+            **result.usage_fields(),
         )
         return Response({
             "messages": ChatMessageSerializer([msg_user, msg_bot], many=True,

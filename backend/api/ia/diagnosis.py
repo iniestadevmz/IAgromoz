@@ -21,6 +21,7 @@ from io import BytesIO
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db.models import Q
 from django.utils import timezone
 
 from api.models.chat import ChatMessage
@@ -33,6 +34,16 @@ DEFAULT_LIMITS = {
     'ADMIN':    None,
 }
 DEFAULT_PERIOD_HOURS = 10
+
+# Perguntas de texto ao Chat IA: muito mais baratas do que uma foto (cerca de
+# $0,0004 cada com o Claude Haiku), mas também com teto, para um só utilizador
+# não fazer disparar a conta. Mesmo período de 10 h. settings.CHAT_TEXT_LIMITS.
+DEFAULT_TEXT_LIMITS = {
+    'NORMAL':   {'per_period': 15, 'per_day': 30},
+    'PRODUCER': {'per_period': 40, 'per_day': 100},
+    'SELLER':   {'per_period': 25, 'per_day': 60},
+    'ADMIN':    None,
+}
 
 # Custo: o Gemini cobra a foto por "tokens". 1024 px chega para ver manchas,
 # fungos e pragas nas folhas, e grava-se um ficheiro pequeno.
@@ -68,9 +79,13 @@ def period_hours():
     return getattr(settings, 'PHOTO_DIAGNOSIS_PERIOD_HOURS', DEFAULT_PERIOD_HOURS)
 
 
-def limits_for(user):
-    """{'per_period': n, 'per_day': n} ou None (sem limite)."""
-    limits = getattr(settings, 'PHOTO_DIAGNOSIS_LIMITS', DEFAULT_LIMITS)
+def limits_for(user, kind='photo'):
+    """{'per_period': n, 'per_day': n} ou None (sem limite).
+    kind: 'photo' (diagnóstico por foto) ou 'text' (pergunta escrita)."""
+    if kind == 'text':
+        limits = getattr(settings, 'CHAT_TEXT_LIMITS', DEFAULT_TEXT_LIMITS)
+    else:
+        limits = getattr(settings, 'PHOTO_DIAGNOSIS_LIMITS', DEFAULT_LIMITS)
     role = getattr(user, 'role', 'NORMAL') or 'NORMAL'
     return limits.get(role, limits.get('NORMAL'))
 
@@ -80,15 +95,25 @@ def _diagnoses(user):
         .exclude(image='').exclude(image__isnull=True)
 
 
+def _questions(user):
+    """Perguntas de texto (mensagens do utilizador sem foto)."""
+    return ChatMessage.objects.filter(user=user, is_bot=False) \
+        .filter(Q(image='') | Q(image__isnull=True))
+
+
+def _used(user, kind):
+    return _questions(user) if kind == 'text' else _diagnoses(user)
+
+
 def _day_start(now):
     return timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _period_start(user, now):
+def _period_start(user, now, kind='photo'):
     """Início do período ativo, ou None se não há nenhum.
     Um período começa no primeiro diagnóstico feito fora de outro período."""
     length = timedelta(hours=period_hours())
-    times = _diagnoses(user).filter(timestamp__gte=now - 5 * length) \
+    times = _used(user, kind).filter(timestamp__gte=now - 5 * length) \
         .order_by('timestamp').values_list('timestamp', flat=True)
     start = None
     for t in times:
@@ -99,20 +124,21 @@ def _period_start(user, now):
     return None
 
 
-def quota(user, now=None):
+def quota(user, now=None, kind='photo'):
     now = now or timezone.now()
-    limits = limits_for(user)
+    limits = limits_for(user, kind)
     if limits is None:
         return {'unlimited': True, 'remaining': None, 'period_hours': period_hours(),
                 'period': None, 'day': None, 'available_at': None}
 
     length = timedelta(hours=period_hours())
-    p_start = _period_start(user, now)
-    p_used = _diagnoses(user).filter(timestamp__gte=p_start).count() if p_start else 0
+    used = _used(user, kind)
+    p_start = _period_start(user, now, kind)
+    p_used = used.filter(timestamp__gte=p_start).count() if p_start else 0
     p_resets = (p_start + length) if p_start else None
 
     d_start = _day_start(now)
-    d_used = _diagnoses(user).filter(timestamp__gte=d_start).count()
+    d_used = used.filter(timestamp__gte=d_start).count()
     d_resets = d_start + timedelta(days=1)
 
     p_left = max(limits['per_period'] - p_used, 0)
@@ -137,7 +163,7 @@ def quota(user, now=None):
     }
 
 
-def limit_message(q, now=None):
+def limit_message(q, now=None, kind='photo'):
     now = timezone.localtime(now or timezone.now())
     when = timezone.localtime(datetime.fromisoformat(q['available_at']))
     hour = when.strftime('%H:%M')
@@ -147,6 +173,12 @@ def limit_message(q, now=None):
         quando = f"amanhã às {hour}"
     else:
         quando = f"no dia {when:%d/%m} às {hour}"
+    if kind == 'text':
+        if q['day']['used'] >= q['day']['limit']:
+            usou = f"as {q['day']['limit']} perguntas de hoje"
+        else:
+            usou = f"as {q['period']['limit']} perguntas deste período de {q['period_hours']} horas"
+        return f"Já usou {usou}. Pode voltar a perguntar {quando}."
     if q['day']['used'] >= q['day']['limit']:
         usou = f"os {q['day']['limit']} diagnósticos por foto de hoje"
     else:
