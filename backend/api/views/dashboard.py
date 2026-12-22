@@ -3,12 +3,13 @@ from rest_framework.response import Response
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Avg, Sum, Q
+from django.db.models import Count, Avg, Sum, Q, Exists, OuterRef, F, Value
 from django.db.models.functions import  TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 from datetime import timedelta, date
 
 from api.permissions import IsAdmin
+from api.pagination import paginated
 from api.models.marketplace import Product, Transaction, Rating
 from api.models.payment import Payment
 from api.models.feed import Post, Comment
@@ -260,13 +261,13 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
             qs = qs.filter(role=role.upper())
         if is_active is not None:
             qs = qs.filter(is_active=is_active.lower() == 'true')
-        return Response(UserSerializer(qs, many=True).data)
+        return paginated(request, self, qs, UserSerializer)
 
     def retrieve(self, request, pk=None):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         return Response(UserSerializer(user).data)
 
     @action(detail=True, methods=['post'], url_path='deactivate')
@@ -274,9 +275,9 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot deactivate another admin."}, status=400)
+            return Response({"detail": "Não pode desativar outro administrador."}, status=400)
         user.is_active = False
         user.save()
         return Response({"detail": f"User '{user.email}' deactivated."})
@@ -286,7 +287,7 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         user.is_active = True
         user.save()
         return Response({"detail": f"User '{user.email}' activated."})
@@ -296,11 +297,11 @@ class AdminUserManagementViewSet(viewsets.ViewSet):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
+            return Response({"detail": "Utilizador não encontrado."}, status=404)
         if user.role == 'ADMIN':
-            return Response({"detail": "Cannot delete another admin."}, status=400)
+            return Response({"detail": "Não pode apagar outro administrador."}, status=400)
         user.delete()
-        return Response({"detail": "User deleted."}, status=204)
+        return Response({"detail": "Utilizador apagado."}, status=204)
 
     @action(detail=False, methods=['get'], url_path='upgrade-requests')
     def upgrade_requests(self, request):
@@ -322,20 +323,26 @@ class AdminProductManagementViewSet(viewsets.ViewSet):
     def list(self, request):
         category = request.query_params.get('category')
         seller_id = request.query_params.get('seller')
-        qs = Product.objects.select_related('seller', 'district').order_by('-created_at')
+        qs = (Product.objects.select_related('seller', 'district__province')
+              .prefetch_related('photos', 'units')
+              .annotate(avg_rating=Avg('ratings__score'),
+                        ratings_count=Count('ratings', distinct=True),
+                        user_has_rated=Exists(Rating.objects.filter(
+                            product_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
         if seller_id:
             qs = qs.filter(seller_id=seller_id)
-        return Response(ProductSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, ProductSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
             product = Product.objects.get(pk=pk)
         except Product.DoesNotExist:
-            return Response({"detail": "Product not found."}, status=404)
+            return Response({"detail": "Produto não encontrado."}, status=404)
         product.delete()
-        return Response({"detail": "Product deleted."}, status=204)
+        return Response({"detail": "Produto apagado."}, status=204)
 
 
 class AdminPostManagementViewSet(viewsets.ViewSet):
@@ -348,18 +355,26 @@ class AdminPostManagementViewSet(viewsets.ViewSet):
 
     def list(self, request):
         category = request.query_params.get('category')
-        qs = Post.objects.select_related('author').order_by('-created_at')
+        qs = (Post.objects.select_related('author', 'district__province')
+              .prefetch_related('photos', 'post_products__product__district__province')
+              .annotate(comments_count=Count('comments', distinct=True),
+                        likes_count=Count('likes', distinct=True),
+                        user_liked=Exists(Post.likes.through.objects.filter(
+                            post_id=OuterRef('pk'), user_id=request.user.id)))
+              .order_by('-created_at'))
         if category:
             qs = qs.filter(category=category.upper())
-        return Response(PostSerializer(qs, many=True, context={'request': request}).data)
+        # Sem comentários embutidos, como na lista do feed.
+        return paginated(request, self, qs, PostSerializer,
+                         context={'request': request, 'include_comments': False})
 
     def destroy(self, request, pk=None):
         try:
             post = Post.objects.get(pk=pk)
         except Post.DoesNotExist:
-            return Response({"detail": "Post not found."}, status=404)
+            return Response({"detail": "Publicação não encontrada."}, status=404)
         post.delete()
-        return Response({"detail": "Post deleted."}, status=204)
+        return Response({"detail": "Publicação apagada."}, status=204)
 
 
 class AdminTechniqueManagementViewSet(viewsets.ViewSet):
@@ -377,35 +392,35 @@ class AdminTechniqueManagementViewSet(viewsets.ViewSet):
         qs = Technique.objects.select_related('created_by').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TechniqueSerializer(qs, many=True, context={'request': request}).data)
+        return paginated(request, self, qs, TechniqueSerializer, context={'request': request})
 
     def destroy(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.delete()
-        return Response({"detail": "Technique deleted."}, status=204)
+        return Response({"detail": "Técnica apagada."}, status=204)
 
     @action(detail=True, methods=['post'], url_path='validate')
     def validate_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'VALIDATED'
         technique.save()
-        return Response({"detail": "Technique validated."})
+        return Response({"detail": "Técnica validada."})
 
     @action(detail=True, methods=['post'], url_path='discard')
     def discard_technique(self, request, pk=None):
         try:
             technique = Technique.objects.get(pk=pk)
         except Technique.DoesNotExist:
-            return Response({"detail": "Technique not found."}, status=404)
+            return Response({"detail": "Técnica não encontrada."}, status=404)
         technique.status = 'DISCARDED'
         technique.save()
-        return Response({"detail": "Technique discarded."})
+        return Response({"detail": "Técnica descartada."})
 
 
 class AdminTransactionManagementViewSet(viewsets.ViewSet):
@@ -421,11 +436,92 @@ class AdminTransactionManagementViewSet(viewsets.ViewSet):
         qs = Transaction.objects.select_related('buyer', 'seller', 'product').order_by('-created_at')
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
-        return Response(TransactionSerializer(qs, many=True).data)
+        return paginated(request, self, qs, TransactionSerializer)
 
     def retrieve(self, request, pk=None):
         try:
             tx = Transaction.objects.get(pk=pk)
         except Transaction.DoesNotExist:
-            return Response({"detail": "Transaction not found."}, status=404)
+            return Response({"detail": "Transação não encontrada."}, status=404)
         return Response(TransactionSerializer(tx).data)
+
+
+# ─── Custo da IA ──────────────────────────────────────────────────────────────
+
+_TOKEN_FIELDS = ('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens')
+
+
+def _ai_cost(row, model):
+    """Custo em dólares de uma linha com somas de tokens; None se o modelo não
+    tem preço em settings.AI_PRICES."""
+    from django.conf import settings
+    price = getattr(settings, 'AI_PRICES', {}).get(model)
+    if not price:
+        return None
+    return (row['input_tokens'] * price['input'] + row['output_tokens'] * price['output']
+            + row['cache_read_tokens'] * price['cache_read']
+            + row['cache_write_tokens'] * price['cache_write']) / 1_000_000
+
+
+def _ai_group(qs, *keys):
+    """Agrupa por `keys` (+ modelo, por causa do preço) e soma tokens e custo."""
+    sums = {f: Sum(f) for f in _TOKEN_FIELDS}
+    out = {}
+    for row in qs.values(*keys, 'model').annotate(answers=Count('id'), **sums):
+        key = tuple(row[k] for k in keys)
+        acc = out.setdefault(key, {**{k: row[k] for k in keys}, 'answers': 0,
+                                   **{f: 0 for f in _TOKEN_FIELDS},
+                                   'cost_usd': 0.0, 'cost_complete': True})
+        acc['answers'] += row['answers']
+        for f in _TOKEN_FIELDS:
+            acc[f] += row[f] or 0
+        cost = _ai_cost({f: row[f] or 0 for f in _TOKEN_FIELDS}, row['model'])
+        if cost is None:
+            acc['cost_complete'] = False
+        else:
+            acc['cost_usd'] += cost
+    for acc in out.values():
+        acc['cost_usd'] = round(acc['cost_usd'], 4)
+    return list(out.values())
+
+
+class AdminAIUsageView(APIView):
+    """
+    GET /admin-dashboard/ai-usage/?days=30
+    Respostas da IA (Chat IA e diagnóstico por foto) e o seu custo:
+    total, por dia, por perfil, por fornecedor/modelo e os 10 utilizadores
+    que mais gastam. cost_complete=False quando há respostas de um modelo
+    sem preço em settings.AI_PRICES (aí só os tokens contam).
+    """
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        from api.models.chat import ChatMessage
+        try:
+            days = min(max(int(request.query_params.get('days', 30)), 1), 365)
+        except ValueError:
+            days = 30
+        since = timezone.now() - timedelta(days=days)
+        qs = ChatMessage.objects.filter(is_bot=True, timestamp__gte=since).exclude(provider='')
+
+        total = _ai_group(qs.annotate(all=Value(1)), 'all')
+        total = total[0] if total else {'answers': 0, **{f: 0 for f in _TOKEN_FIELDS},
+                                        'cost_usd': 0.0, 'cost_complete': True}
+        total.pop('all', None)
+
+        by_day = _ai_group(qs.annotate(day=TruncDate('timestamp')), 'day')
+        by_day.sort(key=lambda r: r['day'])
+        by_role = _ai_group(qs.annotate(role=F('user__role')), 'role')
+        by_provider = _ai_group(qs, 'provider', 'model')
+        top = _ai_group(qs.annotate(user_email=F('user__email'), role=F('user__role')),
+                        'user_id', 'user_email', 'role')
+        top.sort(key=lambda r: (r['cost_usd'], r['output_tokens']), reverse=True)
+
+        return Response({
+            'days': days,
+            'total': total,
+            'by_day': [{**r, 'day': r['day'].isoformat()} for r in by_day],
+            'by_role': sorted(by_role, key=lambda r: r['cost_usd'], reverse=True),
+            'by_provider': by_provider,
+            'top_users': top[:10],
+        })

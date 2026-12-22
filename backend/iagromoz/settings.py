@@ -25,22 +25,63 @@ load_dotenv()
 GOOGLE_API_KEY = os.getenv('GOOGLE_API_KEY')
 GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
 
+# ─── IA do Chat (ver api/ia/gateway.py) ───────────────────────────────────────
+# Fornecedor principal: 'claude' ou 'gemini'. O outro serve de reserva quando
+# o principal falha ou não tem chave (desligar com AI_FALLBACK=False).
+AI_PROVIDER = config('AI_PROVIDER', default='claude')
+AI_FALLBACK = config('AI_FALLBACK', default=True, cast=bool)
+ANTHROPIC_API_KEY = config('ANTHROPIC_API_KEY', default='')
+CLAUDE_MODEL = config('AI_CLAUDE_MODEL', default='claude-haiku-5-5')
+# low = pensa pouco nas perguntas simples (mais barato e mais rápido).
+# As variáveis de ambiente têm o prefixo AI_ para não colidir com outras
+# ferramentas que usam CLAUDE_* (ex.: o Claude Code define CLAUDE_EFFORT).
+CLAUDE_EFFORT = config('AI_CLAUDE_EFFORT', default='low')
+CLAUDE_TIMEOUT = config('AI_CLAUDE_TIMEOUT', default=30.0, cast=float)
+CLAUDE_CHAT_MAX_TOKENS = config('AI_CLAUDE_CHAT_MAX_TOKENS', default=2048, cast=int)
+CLAUDE_DIAGNOSIS_MAX_TOKENS = config('AI_CLAUDE_DIAGNOSIS_MAX_TOKENS', default=2048, cast=int)
+# Previsão do tempo (api/ia/weather.py, MET Norway). Os termos obrigam a
+# identificar a app com um contacto, ex.: "IAgroMoz/1.0 contacto@dominio".
+# Vazio = a IA responde sem dados do tempo.
+METNO_USER_AGENT = config('METNO_USER_AGENT', default='')
+# Preços em dólares por milhão de tokens, para o custo no painel de
+# administração. Atualizar quando os preços mudarem. Um modelo sem preço aqui
+# aparece só com os tokens.
+AI_PRICES = {
+    'claude-haiku-5-5': {'input': 0.10, 'output': 0.50, 'cache_read': 0.01, 'cache_write': 0.125},
+}
+
 
 
 
 AUDIT_ENABLED = os.getenv("AUDIT_ENABLED", "true").lower() == "true"
-if len(sys.argv) > 1 and sys.argv[1] in ["migrate", "makemigrations"]:
+if len(sys.argv) > 1 and sys.argv[1] in ["migrate", "makemigrations", "test"]:
+    AUDIT_ENABLED = False
+# O pytest (usado no CI) cria a base de testes com migrate, como o "manage.py test".
+if "pytest" in sys.modules:
     AUDIT_ENABLED = False
 
 # ---------------------------------------------------------------------------
 # Cache — usar memória local em dev, Redis em prod
 # ---------------------------------------------------------------------------
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'iagromoz-cache',
+# Em produção, REDIS_URL é obrigatório: com a cache em memória cada processo do
+# gunicorn tem os seus próprios contadores (rate limit, bloqueio de login,
+# limites da IA), que se apagam em cada reinício.
+REDIS_URL = config('REDIS_URL', default='')
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'KEY_PREFIX': 'iagromoz',
+        }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'iagromoz-cache',
+        }
+    }
 
 # Bloqueio de conta após N tentativas de login falhadas
 ACCOUNT_LOCKOUT_MAX_ATTEMPTS = 5
@@ -55,7 +96,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = config('DJANGO_SECRET_KEY')
-DEBUG = config('DEBUG', default=True, cast=bool)
+# Omissão False: se a variável faltar no servidor, não expomos páginas de erro.
+DEBUG = config('DEBUG', default=False, cast=bool)
+
+# ---------------------------------------------------------------------------
+# Proxy à frente da app (Nginx, load balancer, Render, Railway...)
+# ---------------------------------------------------------------------------
+# Quantos proxies de confiança há entre a Internet e o Django. 0 = nenhum: o IP
+# do cliente é REMOTE_ADDR e os cabeçalhos X-Forwarded-* são ignorados (qualquer
+# pessoa os pode falsificar). Com 1 proxy, o IP certo é o último do
+# X-Forwarded-For, que é o que esse proxy acrescentou.
+TRUSTED_PROXY_COUNT = config('TRUSTED_PROXY_COUNT', default=0, cast=int)
+if TRUSTED_PROXY_COUNT > 0:
+    # O proxy termina o HTTPS: sem isto, SECURE_SSL_REDIRECT entra em ciclo.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# O rate limit (django-ratelimit) usa a mesma função que os logs e a auditoria.
+RATELIMIT_IP_META_KEY = 'api.middleware.get_client_ip'
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
@@ -91,6 +147,10 @@ AUTH_USER_MODEL = 'api.User'
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ),
+    # Qualquer view nova nasce protegida; o que é público declara AllowAny.
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
     ),
     # Paginação global — todos os endpoints de lista usam cursor pagination
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -251,6 +311,35 @@ CORS_ALLOW_HEADERS = list(default_headers) + ['authorization']
 # "LIVE"  → gateway real baseado no provider do Payment
 PAYMENT_MODE = os.getenv('PAYMENT_MODE', 'MOCK')
 
+# As rotas /api/payments/* só existem com PAYMENTS_ENABLED=True.
+# Sem um provider real, o modo MOCK deixava o comprador marcar a compra
+# como PAGA sem pagar, por isso ficam desligadas por omissão.
+PAYMENTS_ENABLED = config('PAYMENTS_ENABLED', default=False, cast=bool)
+
+# Reservas do mercado: prazo para o vendedor confirmar e limites por comprador.
+RESERVATION_TTL_HOURS = config('RESERVATION_TTL_HOURS', default=48, cast=int)
+MAX_PENDING_RESERVATIONS_PER_PRODUCT = 3
+MAX_PENDING_RESERVATIONS_PER_BUYER = 10
+
+# Diagnóstico por foto (Chat IA): limite mensal por perfil; None = sem limite.
+# Quando houver planos no backend, o limite passa a vir do plano
+# (direito photo_diagnoses_per_month) — ver api/ia/diagnosis.py.
+PHOTO_DIAGNOSIS_LIMITS = {
+    'NORMAL':   {'per_period': 3, 'per_day': 6},
+    'PRODUCER': {'per_period': 5, 'per_day': 15},
+    'SELLER':   {'per_period': 4, 'per_day': 10},
+    'ADMIN':    None,   # sem limite
+}
+# O período começa no primeiro diagnóstico e dura estas horas (cabem 3 por dia).
+PHOTO_DIAGNOSIS_PERIOD_HOURS = 10
+# Perguntas de texto ao Chat IA, no mesmo período de 10 h e por dia.
+CHAT_TEXT_LIMITS = {
+    'NORMAL':   {'per_period': 15, 'per_day': 30},
+    'PRODUCER': {'per_period': 40, 'per_day': 100},
+    'SELLER':   {'per_period': 25, 'per_day': 60},
+    'ADMIN':    None,   # sem limite
+}
+
 # Forçar resultado do mock (opcional): "success" | "failed" | "processing"
 # Se não definido, usa distribuição aleatória realista (80/15/5)
 MOCK_PAYMENT_RESULT = os.getenv('MOCK_PAYMENT_RESULT', None)
@@ -259,6 +348,8 @@ MOCK_PAYMENT_RESULT = os.getenv('MOCK_PAYMENT_RESULT', None)
 if not DEBUG:
     # Redirecionar todo o tráfego HTTP para HTTPS
     SECURE_SSL_REDIRECT = True
+    # O balanceador de carga verifica a saúde por HTTP interno.
+    SECURE_REDIRECT_EXEMPT = [r'^health/$']
 
     # Proteger os cookies para só passarem por HTTPS
     SESSION_COOKIE_SECURE = True
@@ -276,6 +367,36 @@ if not DEBUG:
     SECURE_BROWSER_XSS_FILTER = True
     # Impede que a aplicação seja carregada num iframe (clickjacking)
     X_FRAME_OPTIONS = 'DENY'
+
+# ---------------------------------------------------------------------------
+# Tarefas em segundo plano (Celery + Redis)
+# ---------------------------------------------------------------------------
+# Sem REDIS_URL (desenvolvimento) as tarefas correm logo, no próprio processo.
+CELERY_BROKER_URL = REDIS_URL or 'memory://'
+CELERY_RESULT_BACKEND = None
+CELERY_TASK_ALWAYS_EAGER = not REDIS_URL
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BEAT_SCHEDULE = {
+    # Reservas por confirmar há mais de RESERVATION_TTL_HOURS devolvem o stock.
+    'expirar-reservas': {'task': 'api.tasks.expire_reservations', 'schedule': 15 * 60},
+    # Registos de auditoria antigos (uma vez por dia).
+    'limpar-auditoria': {'task': 'api.tasks.cleanup_audit', 'schedule': 24 * 60 * 60},
+}
+
+# ---------------------------------------------------------------------------
+# Monitorização de erros (Sentry) — só liga com SENTRY_DSN
+# ---------------------------------------------------------------------------
+SENTRY_DSN = config('SENTRY_DSN', default='')
+if SENTRY_DSN:
+    import sentry_sdk
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=config('SENTRY_ENVIRONMENT', default='production' if not DEBUG else 'development'),
+        traces_sample_rate=config('SENTRY_TRACES_SAMPLE_RATE', default=0.0, cast=float),
+        send_default_pii=False,   # sem emails, IPs nem cookies no Sentry
+    )
 
 # ---------------------------------------------------------------------------
 # Logging — configuração completa em iagromoz/logging_config.py

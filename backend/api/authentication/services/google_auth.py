@@ -96,7 +96,16 @@ class GoogleAuthService:
 
         # 2. Existe utilizador com este email mas sem google_id
         try:
-            user = User.objects.get(email=email)
+            user = User.objects.get(email__iexact=email)
+            # Ninguém verificou que quem criou esta conta com palavra-passe é o
+            # dono do email. O Google acaba de o provar: a palavra-passe e as
+            # sessões abertas deixam de valer, para que quem registou o email de
+            # outra pessoa não fique com acesso à conta.
+            fields_extra = []
+            if not user.email_verified and user.has_usable_password():
+                user.set_unusable_password()
+                fields_extra.append('password')
+                _revoke_sessions(user)
             user.google_id = google_id
             user.provider = User.PROVIDER_GOOGLE
             user.email_verified = True
@@ -106,7 +115,7 @@ class GoogleAuthService:
                 user.avatar = avatar
             user.save(update_fields=[
                 'google_id', 'provider', 'email_verified',
-                'avatar', 'last_login', 'last_login_ip', 'updated_at'
+                'avatar', 'last_login', 'last_login_ip', 'updated_at', *fields_extra
             ])
             return user
         except User.DoesNotExist:
@@ -138,9 +147,12 @@ class GoogleAuthService:
 
     @staticmethod
     def _get_ip(request) -> str:
-        if not request:
-            return ''
-        x_forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded:
-            return x_forwarded.split(',')[-1].strip()
-        return request.META.get('REMOTE_ADDR', '')
+        from api.middleware import get_client_ip
+        return get_client_ip(request) or ''
+
+
+def _revoke_sessions(user):
+    """Põe na blacklist todos os refresh tokens ainda válidos do utilizador."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)

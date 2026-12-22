@@ -20,6 +20,8 @@ from django.http import HttpResponse, Http404
 from django.conf import settings
 from django.conf.urls.static import static
 
+from api.views.health import health
+
 
 
 
@@ -37,4 +39,5 @@ urlpatterns = [
         admin.site.urls
     ),
     path('api/', include('api.urls')),
+    path('health/', health, name='health'),
 ]

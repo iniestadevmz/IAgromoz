@@ -200,8 +200,10 @@ def log_action(
             after=safe_after,
             ip_address=_get_ip(request),
             user_agent=ua,
-            http_method=getattr(request, 'method', '') if request else '',
-            path=getattr(request, 'path', '') if request else '',
+            # Um HttpRequest sem método (ex.: logout feito por código) tem method=None,
+            # e a coluna não aceita nulos.
+            http_method=(getattr(request, 'method', None) or '') if request else '',
+            path=(getattr(request, 'path', None) or '') if request else '',
             query_params=request.GET.dict() if request else None,
             source=source,
             request_id=_get_request_id(request),

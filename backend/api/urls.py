@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
@@ -8,14 +9,14 @@ from api.views.marketplace import ProductViewSet, ProductUnitViewSet, RatingView
 from api.views.marketplace_chat import MarketplaceChatViewSet, ReservationChatView
 from api.views.techniques import TechniqueViewSet, TechniqueVoteView
 from api.views.token import CustomTokenObtainPairView
-from api.views.chat import ChatMessageListCreateView, ChatSessionListCreateView
+from api.views.chat import ChatMessageListCreateView, ChatSessionListCreateView, PhotoDiagnosisView, ChatQuotaView
 from api.views.feed import CommentViewSet, PostViewSet
 from api.views.notifications import NotificationListView, NotificationMarkReadView
 from api.views.enums import EnumsView
 from api.views.audit import AuditLogListView, SecurityLogListView, AuditStatsView
 from api.views.visits import PageVisitListView
 from api.views.dashboard import (
-    AdminDashboardView, AdminMetricsView,
+    AdminDashboardView, AdminMetricsView, AdminAIUsageView,
     AdminUserManagementViewSet, AdminProductManagementViewSet,
     AdminPostManagementViewSet, AdminTechniqueManagementViewSet,
     AdminTransactionManagementViewSet,
@@ -65,6 +66,8 @@ urlpatterns = [
     # Chat
     path('chat/sessions/', ChatSessionListCreateView.as_view(), name='chat_sessions'),
     path('chat/messages/', ChatMessageListCreateView.as_view(), name='chat_messages'),
+    path('chat/diagnose/', PhotoDiagnosisView.as_view(), name='chat_diagnose'),
+    path('chat/quota/', ChatQuotaView.as_view(), name='chat_quota'),
 
     # Techniques voting
     path('techniques/<int:technique_id>/vote/', TechniqueVoteView.as_view(), name='technique_vote'),
@@ -87,17 +90,21 @@ urlpatterns = [
     # Admin dashboard
     path('admin-dashboard/', AdminDashboardView.as_view(), name='admin_dashboard'),
     path('admin-dashboard/metrics/', AdminMetricsView.as_view(), name='admin_metrics'),
+    path('admin-dashboard/ai-usage/', AdminAIUsageView.as_view(), name='admin_ai_usage'),
 
     # Seller / Producer dashboard
     path('seller-dashboard/', SellerDashboardView.as_view(), name='seller_dashboard'),
 
-    # Payments
-    path('payments/', PaymentListView.as_view(), name='payment_list'),
-    path('payments/initiate/', InitiatePaymentView.as_view(), name='payment_initiate'),
-    path('payments/webhook/', PaymentWebhookView.as_view(), name='payment_webhook'),
-    path('payments/<uuid:reference>/', PaymentDetailView.as_view(), name='payment_detail'),
-    path('payments/<uuid:reference>/verify/', VerifyPaymentView.as_view(), name='payment_verify'),
 ]
+
+if settings.PAYMENTS_ENABLED:
+    urlpatterns += [
+        path('payments/', PaymentListView.as_view(), name='payment_list'),
+        path('payments/initiate/', InitiatePaymentView.as_view(), name='payment_initiate'),
+        path('payments/webhook/', PaymentWebhookView.as_view(), name='payment_webhook'),
+        path('payments/<uuid:reference>/', PaymentDetailView.as_view(), name='payment_detail'),
+        path('payments/<uuid:reference>/verify/', VerifyPaymentView.as_view(), name='payment_verify'),
+    ]
 
 urlpatterns += router.urls
 urlpatterns += admin_router.urls

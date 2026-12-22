@@ -34,6 +34,7 @@ _thread_local = threading.local()
 SKIP_PATHS = [
     "/static/",
     "/media/",
+    "/health/",   # o balanceador chama-o a cada poucos segundos
 ]
 
 
@@ -48,74 +49,32 @@ def get_current_request():
 
 
 def get_client_ip(request):
-
     """
-    Resolve client IP.
+    IP do cliente, sem confiar em cabeçalhos que o cliente pode inventar.
 
-    Priority:
-
-    1. X-Real-IP (Nginx)
-    2. X-Forwarded-For
-    3. REMOTE_ADDR
-
+    settings.TRUSTED_PROXY_COUNT diz quantos proxies de confiança há à frente
+    do Django. Cada proxy acrescenta ao fim do X-Forwarded-For o IP de quem
+    lhe ligou, por isso o IP real é o N-ésimo a contar do fim. Tudo o que está
+    antes disso foi escrito pelo cliente e é ignorado.
+    Com 0 proxies (ou sem cabeçalho) usa REMOTE_ADDR.
     """
-
     if request is None:
         return None
-
-
-
-    real_ip = request.META.get(
-        "HTTP_X_REAL_IP"
-    )
-
-    if real_ip:
-        return real_ip.strip()
-
-
-
-    forwarded = request.META.get(
-        "HTTP_X_FORWARDED_FOR"
-    )
-
-
-    if forwarded:
-
-        ips = [
-            ip.strip()
-            for ip in forwarded.split(",")
-        ]
-
-
-        for ip in reversed(ips):
-
-            try:
-
-                addr = ipaddress.ip_address(ip)
-
-
-                if (
-                    not addr.is_private
-                    and not addr.is_loopback
-                ):
-                    return ip
-
-
-            except ValueError:
-                continue
-
-
-
-        return ips[0]
-
-
-
-    return request.META.get(
-        "REMOTE_ADDR",
-        ""
-    )
-
-
+    from django.conf import settings
+    remote = request.META.get("REMOTE_ADDR", "")
+    proxies = getattr(settings, "TRUSTED_PROXY_COUNT", 0)
+    if proxies <= 0:
+        return remote
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    ips = [ip.strip() for ip in forwarded.split(",") if ip.strip()]
+    if len(ips) < proxies:
+        return remote
+    candidate = ips[-proxies]
+    try:
+        ipaddress.ip_address(candidate)
+    except ValueError:
+        return remote
+    return candidate
 
 
 class AuditMiddleware:

@@ -1,11 +1,19 @@
 """
 Logging configuration — importado no settings.py.
+
+LOG_TO_FILES=False (recomendado em produção em contentores): tudo vai só para
+a consola (stdout), que o alojamento recolhe. Os ficheiros em logs/ perdem-se
+quando o contentor é recriado.
 """
 from pathlib import Path
 
+from decouple import config
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 LOGS_DIR = BASE_DIR / 'logs'
-LOGS_DIR.mkdir(exist_ok=True)
+LOG_TO_FILES = config('LOG_TO_FILES', default=True, cast=bool)
+if LOG_TO_FILES:
+    LOGS_DIR.mkdir(exist_ok=True)
 
 LOGGING = {
     'version': 1,
@@ -128,3 +136,11 @@ LOGGING = {
         'level': 'WARNING',
     },
 }
+
+
+if not LOG_TO_FILES:
+    # Tira os ficheiros: cada logger fica só com a consola.
+    LOGGING['handlers'] = {k: v for k, v in LOGGING['handlers'].items() if not k.startswith('file_')}
+    for _logger in list(LOGGING['loggers'].values()) + [LOGGING['root']]:
+        _handlers = [h for h in _logger['handlers'] if not h.startswith('file_')]
+        _logger['handlers'] = _handlers or ['console']

@@ -3,6 +3,7 @@ from rest_framework.response import Response
 from api.models.audit import AuditLog, SecurityLog
 from api.serializers.audit import AuditLogSerializer, SecurityLogSerializer
 from api.permissions import IsAdmin
+from api.pagination import paginated
 
 
 class AuditLogListView(APIView):
@@ -37,8 +38,8 @@ class AuditLogListView(APIView):
         if v := request.query_params.get('date_to'):
             qs = qs.filter(timestamp__date__lte=v)
 
-        serializer = AuditLogSerializer(qs[:500], many=True)
-        return Response(serializer.data)
+        # Antes cortava em 500 sem aviso; agora pagina (25 por página).
+        return paginated(request, self, qs.order_by('-timestamp'), AuditLogSerializer)
 
 
 class SecurityLogListView(APIView):
@@ -58,8 +59,7 @@ class SecurityLogListView(APIView):
         if v := request.query_params.get('date_to'):
             qs = qs.filter(timestamp__date__lte=v)
 
-        serializer = SecurityLogSerializer(qs[:500], many=True)
-        return Response(serializer.data)
+        return paginated(request, self, qs.order_by('-timestamp'), SecurityLogSerializer)
 
 
 class AuditStatsView(APIView):
