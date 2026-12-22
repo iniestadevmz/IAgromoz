@@ -20,9 +20,7 @@ local_settings.py
 db.sqlite3
 /media/
 
-# Migrations — manter __init__.py, ignorar o resto
-*/migrations/*.py
-!*/migrations/__init__.py
+# Migrations: os .py entram no git (todos os ambientes com o mesmo esquema).
 **/migrations/*.pyc
 **/migrations/__pycache__/
 
@@ -46,8 +44,6 @@ htmlcov/
 .coverage
 coverage.xml
 *.cover
-pytest.ini
-conftest.py
 
 # Kiro (IDE local)
 .kiro/

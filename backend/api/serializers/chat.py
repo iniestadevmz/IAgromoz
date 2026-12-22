@@ -13,7 +13,7 @@ class ChatMessageSimpleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChatMessage
-        fields = ['message_id', 'message', 'is_bot', 'timestamp']
+        fields = ['message_id', 'message', 'is_bot', 'timestamp', 'image']
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
@@ -23,7 +23,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ChatMessage
-        fields = ['message_id', 'message', 'is_bot', 'timestamp', 'user', 'session']
+        fields = ['message_id', 'message', 'is_bot', 'timestamp', 'image', 'user', 'session']
 
     def get_session(self, obj):
         if obj.session:

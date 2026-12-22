@@ -3,6 +3,30 @@ from api.models.users import User, SellerProfile, ProducerProfile, UpgradeReques
 from api.models.location import District
 from .location import DistrictSerializer
 from api.models.marketplace import average_seller_rating, total_seller_ratings
+from .validators import (
+    clean_text, clean_name, clean_phone, clean_address, clean_email, check_password_strength,
+)
+
+
+# ── NUIT ─────────────────────────────────────────────────────────────────────
+
+NUIT_REQUIRED_TYPES = ('COMPANY', 'COOPERATIVE')
+
+
+def clean_nuit(seller_type, nuit):
+    """
+    NUIT de 9 dígitos. Obrigatório para Empresa e Cooperativa (decisão de
+    19/12/2026); opcional para Individual, mas se vier tem de ser válido.
+    Devolve o NUIT sem espaços nem hífens.
+    """
+    value = ''.join(ch for ch in str(nuit or '') if ch not in ' -.')
+    if not value:
+        if seller_type in NUIT_REQUIRED_TYPES:
+            raise serializers.ValidationError({'nuit': 'O NUIT é obrigatório para empresas e cooperativas.'})
+        return ''
+    if not (value.isdigit() and len(value) == 9):
+        raise serializers.ValidationError({'nuit': 'O NUIT tem de ter 9 dígitos.'})
+    return value
 
 
 # ── Base user fields shared across registration serializers ──────────────────
@@ -12,10 +36,37 @@ class BaseRegisterSerializer(serializers.ModelSerializer):
         queryset=District.objects.all(), source='district', required=False, allow_null=True
     )
     password = serializers.CharField(write_only=True, required=True)
+    first_name = serializers.CharField(required=True, allow_blank=False)
+    last_name = serializers.CharField(required=True, allow_blank=False)
+    # Produtor e Vendedor indicam onde estão; o Normal pode deixar em branco.
+    district_required = False
 
     class Meta:
         model = User
         fields = ['email', 'password', 'first_name', 'last_name', 'district_id', 'gender']
+        # A unicidade é verificada em validate_email, sem olhar a maiúsculas.
+        extra_kwargs = {'email': {'validators': []}}
+
+    def validate_email(self, value):
+        return clean_email(value)
+
+    def validate_first_name(self, value):
+        return clean_name(value, 'O nome')
+
+    def validate_last_name(self, value):
+        return clean_name(value, 'O apelido')
+
+    def validate(self, data):
+        data = super().validate(data)
+        if self.district_required and not data.get('district'):
+            raise serializers.ValidationError({'district_id': 'Selecione o seu distrito.'})
+        probe = User(email=data.get('email', ''), first_name=data.get('first_name', ''),
+                     last_name=data.get('last_name', ''))
+        try:
+            check_password_strength(data.get('password', ''), user=probe)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({'password': exc.detail})
+        return data
 
     def _create_user(self, validated_data, role):
         password = validated_data.pop('password')
@@ -36,9 +87,16 @@ class NormalRegisterSerializer(BaseRegisterSerializer):
 class ProducerRegisterSerializer(BaseRegisterSerializer):
     contact = serializers.CharField(write_only=True)
     farm_address = serializers.CharField(write_only=True)
+    district_required = True
 
     class Meta(BaseRegisterSerializer.Meta):
         fields = BaseRegisterSerializer.Meta.fields + ['contact', 'farm_address']
+
+    def validate_contact(self, value):
+        return clean_phone(value)
+
+    def validate_farm_address(self, value):
+        return clean_address(value, 'O endereço da exploração')
 
     def create(self, validated_data):
         contact = validated_data.pop('contact')
@@ -59,6 +117,22 @@ class SellerRegisterSerializer(BaseRegisterSerializer):
         fields = BaseRegisterSerializer.Meta.fields + [
             'seller_type', 'store_name', 'nuit', 'contact', 'store_address'
         ]
+
+    district_required = True
+
+    def validate_contact(self, value):
+        return clean_phone(value)
+
+    def validate_store_name(self, value):
+        return clean_text(value, 'O nome da loja', min_len=2, max_len=200)
+
+    def validate_store_address(self, value):
+        return clean_address(value, 'O endereço da loja')
+
+    def validate(self, data):
+        data = super().validate(data)
+        data['nuit'] = clean_nuit(data.get('seller_type'), data.get('nuit'))
+        return data
 
     def create(self, validated_data):
         profile_data = {
@@ -88,8 +162,18 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'email', 'first_name', 'last_name', 'district', 'district_id',
                   'role', 'can_sell', 'gender', 'full_name', 'profile_photo',
-                  'total_ratings', 'average_rating']
-        read_only_fields = ['id', 'role', 'can_sell']
+                  'total_ratings', 'average_rating', 'phone']
+        # O email não muda por aqui (sem verificação, abriria a troca de conta).
+        read_only_fields = ['id', 'role', 'can_sell', 'email']
+
+    def validate_first_name(self, value):
+        return clean_name(value, 'O nome')
+
+    def validate_last_name(self, value):
+        return clean_name(value, 'O apelido')
+
+    def validate_phone(self, value):
+        return clean_phone(value, required=False) or None
 
     def get_total_ratings(self, obj):
         return total_seller_ratings(obj) if obj.can_sell else None
@@ -114,7 +198,7 @@ class PublicProfileSerializer(serializers.Serializer):
     def get_user(self, obj):
         return {
             "id": obj.id,
-            "full_name": obj.get_full_name(),
+            "full_name": obj.get_public_name(),
             "first_name": obj.first_name,
             "last_name": obj.last_name,
             # "profile_photo": self.get_profile_photo(obj),
@@ -152,6 +236,32 @@ class SellerProfileSerializer(serializers.ModelSerializer):
         model = SellerProfile
         fields = ['id', 'seller_type', 'store_name', 'nuit', 'contact', 'store_address']
 
+    def validate_store_name(self, value):
+        return clean_text(value, 'O nome da loja', min_len=2, max_len=200)
+
+    def validate_store_address(self, value):
+        return clean_address(value, 'O endereço da loja')
+
+    def to_internal_value(self, data):
+        # contact e nuit são mascarados ao ler (SerializerMethodField), por isso
+        # antes eram ignorados ao gravar: o vendedor nunca os conseguia mudar.
+        ret = super().to_internal_value(data)
+        errors = {}
+        if 'contact' in data:
+            try:
+                ret['contact'] = clean_phone(data.get('contact'))
+            except serializers.ValidationError as exc:
+                errors['contact'] = exc.detail
+        if 'nuit' in data:
+            seller_type = ret.get('seller_type') or getattr(self.instance, 'seller_type', None)
+            try:
+                ret['nuit'] = clean_nuit(seller_type, data.get('nuit'))
+            except serializers.ValidationError as exc:
+                errors.update(exc.detail)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return ret
+
     def _is_owner_or_admin(self, obj):
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
@@ -186,6 +296,19 @@ class ProducerProfileSerializer(serializers.ModelSerializer):
         model = ProducerProfile
         fields = ['id', 'contact', 'farm_address']
 
+    def validate_farm_address(self, value):
+        return clean_address(value, 'O endereço da exploração')
+
+    def to_internal_value(self, data):
+        # contact é mascarado ao ler; sem isto a edição era ignorada.
+        ret = super().to_internal_value(data)
+        if 'contact' in data:
+            try:
+                ret['contact'] = clean_phone(data.get('contact'))
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({'contact': exc.detail})
+        return ret
+
     def _is_owner_or_admin(self, obj):
         request = self.context.get('request')
         if not request or not request.user.is_authenticated:
@@ -210,15 +333,28 @@ class ChangePasswordSerializer(serializers.Serializer):
 
     def validate_old_password(self, value):
         if not self.context['request'].user.check_password(value):
-            raise serializers.ValidationError("Current password is incorrect.")
+            raise serializers.ValidationError("A palavra-passe atual está errada.")
         return value
+
+    def validate_new_password(self, value):
+        return check_password_strength(value, user=self.context['request'].user)
 
 
 class UpgradeRequestSerializer(serializers.ModelSerializer):
+    # O admin precisa de saber de quem é o pedido para o aprovar
+    # (POST /users/{user_id}/approve-upgrade/).
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    user_name = serializers.SerializerMethodField()
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+
     class Meta:
         model = UpgradeRequest
-        fields = ['id', 'contact', 'farm_address', 'status', 'created_at', 'reviewed_at']
+        fields = ['id', 'user_id', 'user_name', 'user_email', 'contact', 'farm_address',
+                  'status', 'created_at', 'reviewed_at']
         read_only_fields = ['id', 'status', 'created_at', 'reviewed_at']
+
+    def get_user_name(self, obj):
+        return obj.user.get_public_name()
 
 
 class UpgradeRoleSerializer(serializers.Serializer):
@@ -239,11 +375,20 @@ class UpgradeRoleSerializer(serializers.Serializer):
 
     def validate(self, data):
         role = data.get('role')
+
+        def check(field, fn):
+            try:
+                data[field] = fn(data.get(field))
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({field: exc.detail})
+
         if role == 'PRODUCER':
             if not data.get('contact'):
                 raise serializers.ValidationError({'contact': 'Obrigatório para Produtor.'})
             if not data.get('farm_address'):
                 raise serializers.ValidationError({'farm_address': 'Obrigatório para Produtor.'})
+            check('contact', clean_phone)
+            check('farm_address', lambda v: clean_address(v, 'O endereço da exploração'))
         elif role == 'SELLER':
             if not data.get('seller_type'):
                 raise serializers.ValidationError({'seller_type': 'Obrigatório para Vendedor.'})
@@ -253,4 +398,8 @@ class UpgradeRoleSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'contact': 'Obrigatório para Vendedor.'})
             if not data.get('store_address'):
                 raise serializers.ValidationError({'store_address': 'Obrigatório para Vendedor.'})
+            check('contact', clean_phone)
+            check('store_name', lambda v: clean_text(v, 'O nome da loja', min_len=2, max_len=200))
+            check('store_address', lambda v: clean_address(v, 'O endereço da loja'))
+            data['nuit'] = clean_nuit(data.get('seller_type'), data.get('nuit'))
         return data

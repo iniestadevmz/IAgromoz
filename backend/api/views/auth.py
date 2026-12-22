@@ -1,4 +1,5 @@
-from rest_framework.viewsets import ModelViewSet
+from rest_framework.viewsets import GenericViewSet
+from rest_framework import mixins
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -21,7 +22,7 @@ from api.serializers.users import (
 )
 
 
-class UserViewSet(ModelViewSet):
+class UserViewSet(mixins.RetrieveModelMixin, mixins.UpdateModelMixin, GenericViewSet):
     """
     Central user viewset. All registration and profile management lives here.
 
@@ -43,8 +44,26 @@ class UserViewSet(ModelViewSet):
       POST /users/upgrade-to-producer/
       POST /users/logout/
     """
+    # Sem list/create/destroy: listar, criar e apagar contas era possível a
+    # qualquer utilizador autenticado. A gestão de contas é feita em
+    # /admin-dashboard/users/ e o registo nas ações register_*.
     queryset = User.objects.all()
     serializer_class = UserSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        """O próprio vê tudo; os outros só veem nome, foto e papel (sem email)."""
+        target = self.get_object()
+        if target == request.user:
+            return Response(UserSerializer(target).data)
+        photo = target.profile_photo.url if getattr(target, 'profile_photo', None) and hasattr(target.profile_photo, 'url') else None
+        return Response({
+            "id": target.id,
+            "first_name": target.first_name,
+            "last_name": target.last_name,
+            "full_name": target.get_public_name(),
+            "profile_photo": photo,
+            "role": target.role,
+        })
 
     def get_permissions(self):
         public_actions = ['register_normal', 'register_producer', 'register_seller']
@@ -57,7 +76,7 @@ class UserViewSet(ModelViewSet):
         target = self.get_object()
         if target != request.user:
             return Response(
-                {"detail": "You cannot edit another user's account."},
+                {"detail": "Não pode editar a conta de outra pessoa."},
                 status=status.HTTP_403_FORBIDDEN
             )
         return super().update(request, *args, **kwargs)
@@ -66,7 +85,7 @@ class UserViewSet(ModelViewSet):
         target = self.get_object()
         if target != request.user:
             return Response(
-                {"detail": "You cannot edit another user's account."},
+                {"detail": "Não pode editar a conta de outra pessoa."},
                 status=status.HTTP_403_FORBIDDEN
             )
         return super().partial_update(request, *args, **kwargs)
@@ -115,21 +134,21 @@ class UserViewSet(ModelViewSet):
     @action(detail=False, methods=['get'], url_path='me/producer-profile')
     def producer_profile(self, request):
         if request.user.role != 'PRODUCER':
-            return Response({"detail": "Only producers have a producer profile."}, status=403)
+            return Response({"detail": "Só os produtores têm perfil de produtor."}, status=403)
         try:
             profile = request.user.producer_profile
         except ProducerProfile.DoesNotExist:
-            return Response({"detail": "Profile not found."}, status=404)
+            return Response({"detail": "Perfil não encontrado."}, status=404)
         return Response(ProducerProfileSerializer(profile, context={'request': request}).data)
 
     @action(detail=False, methods=['put', 'patch'], url_path='me/producer-profile/update')
     def producer_profile_update(self, request):
         if request.user.role != 'PRODUCER':
-            return Response({"detail": "Only producers can update a producer profile."}, status=403)
+            return Response({"detail": "Só os produtores podem alterar o perfil de produtor."}, status=403)
         try:
             profile = request.user.producer_profile
         except ProducerProfile.DoesNotExist:
-            return Response({"detail": "Profile not found."}, status=404)
+            return Response({"detail": "Perfil não encontrado."}, status=404)
         serializer = ProducerProfileSerializer(
             profile, data=request.data, partial=request.method == 'PATCH',
             context={'request': request}
@@ -143,21 +162,21 @@ class UserViewSet(ModelViewSet):
     @action(detail=False, methods=['get'], url_path='me/seller-profile')
     def seller_profile(self, request):
         if request.user.role != 'SELLER':
-            return Response({"detail": "Only sellers have a seller profile."}, status=403)
+            return Response({"detail": "Só os vendedores têm perfil de vendedor."}, status=403)
         try:
             profile = request.user.seller_profile
         except SellerProfile.DoesNotExist:
-            return Response({"detail": "Profile not found."}, status=404)
+            return Response({"detail": "Perfil não encontrado."}, status=404)
         return Response(SellerProfileSerializer(profile, context={'request': request}).data)
 
     @action(detail=False, methods=['put', 'patch'], url_path='me/seller-profile/update')
     def seller_profile_update(self, request):
         if request.user.role != 'SELLER':
-            return Response({"detail": "Only sellers can update a seller profile."}, status=403)
+            return Response({"detail": "Só os vendedores podem alterar o perfil de vendedor."}, status=403)
         try:
             profile = request.user.seller_profile
         except SellerProfile.DoesNotExist:
-            return Response({"detail": "Profile not found."}, status=404)
+            return Response({"detail": "Perfil não encontrado."}, status=404)
         serializer = SellerProfileSerializer(
             profile, data=request.data, partial=request.method == 'PATCH',
             context={'request': request}
@@ -237,6 +256,11 @@ class UserViewSet(ModelViewSet):
         with db_transaction.atomic():
             user.role = new_role
             user.save()
+            # Um pedido antigo à espera do admin deixa de fazer sentido: fecha-o
+            # aqui (com .update(), sem disparar a notificação de aprovação).
+            from django.utils import timezone
+            UpgradeRequest.objects.filter(user=user, status='PENDING').update(
+                status='APPROVED', reviewed_at=timezone.now())
 
             if new_role == 'PRODUCER':
                 ProducerProfile.objects.update_or_create(
@@ -274,14 +298,14 @@ class UserViewSet(ModelViewSet):
         The role is NOT changed yet — admin must approve first.
         """
         if request.user.role != 'NORMAL':
-            return Response({"detail": "Only NORMAL users can request an upgrade."}, status=400)
+            return Response({"detail": "Só utilizadores normais podem pedir a mudança."}, status=400)
 
         if hasattr(request.user, 'upgrade_request'):
             existing = request.user.upgrade_request
             if existing.status == 'PENDING':
-                return Response({"detail": "You already have a pending upgrade request."}, status=400)
+                return Response({"detail": "Já tem um pedido pendente."}, status=400)
             if existing.status == 'APPROVED':
-                return Response({"detail": "Your upgrade has already been approved."}, status=400)
+                return Response({"detail": "O seu pedido já foi aprovado."}, status=400)
             # If REJECTED, allow re-submission by deleting old request
             existing.delete()
 
@@ -291,7 +315,7 @@ class UserViewSet(ModelViewSet):
         # Signal fires automatically and notifies all admins
 
         return Response(
-            {"detail": "Upgrade request submitted. Awaiting admin approval."},
+            {"detail": "Pedido enviado. Aguarde a aprovação do administrador."},
             status=status.HTTP_201_CREATED
         )
 
@@ -301,7 +325,7 @@ class UserViewSet(ModelViewSet):
         try:
             req = request.user.upgrade_request
         except UpgradeRequest.DoesNotExist:
-            return Response({"detail": "No upgrade request found."}, status=404)
+            return Response({"detail": "Não há nenhum pedido."}, status=404)
         return Response(UpgradeRequestSerializer(req).data)
 
     @action(detail=True, methods=['post'], url_path='approve-upgrade')
@@ -313,20 +337,20 @@ class UserViewSet(ModelViewSet):
         """
         from api.permissions import IsAdmin
         if not IsAdmin().has_permission(request, self):
-            return Response({"detail": "Only admins can approve upgrades."}, status=403)
+            return Response({"detail": "Só os administradores podem aprovar pedidos."}, status=403)
 
         target_user = self.get_object()
         try:
             upgrade_req = target_user.upgrade_request
         except UpgradeRequest.DoesNotExist:
-            return Response({"detail": "No upgrade request found for this user."}, status=404)
+            return Response({"detail": "Este utilizador não tem nenhum pedido."}, status=404)
 
         if upgrade_req.status != 'PENDING':
-            return Response({"detail": f"Request already {upgrade_req.status.lower()}."}, status=400)
+            return Response({"detail": f"O pedido já foi {upgrade_req.get_status_display().lower()}."}, status=400)
 
         decision = request.data.get('decision')
         if decision not in ['APPROVED', 'REJECTED']:
-            return Response({"detail": "Use 'APPROVED' or 'REJECTED'."}, status=400)
+            return Response({"detail": "Use 'APPROVED' ou 'REJECTED'."}, status=400)
 
         from django.utils import timezone
         upgrade_req.status = decision
@@ -344,7 +368,7 @@ class UserViewSet(ModelViewSet):
                 }
             )
 
-        return Response({"detail": f"Upgrade request {decision.lower()}."})
+        return Response({"detail": "Pedido aprovado." if decision == 'APPROVED' else "Pedido recusado."})
 
 
     # ── Complete profile (Google users) ──────────────────────────────────────
@@ -382,7 +406,16 @@ class UserViewSet(ModelViewSet):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data['new_password'])
         request.user.save()
-        return Response({"detail": "Password updated successfully."})
+        # Sessões antigas (outros aparelhos) deixam de valer; este aparelho
+        # recebe tokens novos para não ter de entrar outra vez.
+        from api.authentication.services.google_auth import _revoke_sessions
+        _revoke_sessions(request.user)
+        refresh = RefreshToken.for_user(request.user)
+        return Response({
+            "detail": "Palavra-passe alterada com sucesso.",
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+        })
 
     # ── Logout ────────────────────────────────────────────────────────────────
 
@@ -390,7 +423,7 @@ class UserViewSet(ModelViewSet):
     def logout(self, request):
         refresh_token = request.data.get("refresh")
         if not refresh_token:
-            return Response({"detail": "Refresh token is required."}, status=400)
+            return Response({"detail": "Falta o refresh token."}, status=400)
         try:
             RefreshToken(refresh_token).blacklist()
             try:
@@ -407,6 +440,6 @@ class UserViewSet(ModelViewSet):
                 )
             except Exception:
                 pass
-            return Response({"detail": "Logged out successfully."})
+            return Response({"detail": "Sessão terminada."})
         except Exception:
-            return Response({"detail": "Invalid or expired token."}, status=400)
+            return Response({"detail": "Token inválido ou expirado."}, status=400)
